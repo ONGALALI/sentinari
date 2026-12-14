@@ -44,6 +44,8 @@ from .skills_store import (
 )
 from .ingestion import build_ollama_client, ingest_files, ingest_url
 from .llm_boundary import build_ollama_boundary_runtime, is_ollama_runtime_probe_disabled
+from .llm_gateway import get_gateway
+from .gemma_ide import apply_file as ide_apply_file, list_tree as ide_list_tree, read_file as ide_read_file
 from .escalation_queue import (
     get_escalation_queue_settings,
     get_escalation_queue_runtime_status,
@@ -1340,6 +1342,7 @@ def serve_section_walkthrough_video(section_id: str, download: int = Query(defau
 _SIDE_NAV_ITEMS = [
     ("/ui/playground", "Dashboard Home", "Summary, domains, and downloads."),
     ("/ui/direct", "Chat Lab", "Dedicated conversation workspace."),
+    ("/ui/gemma-ide", "Gemma Lite IDE", "Permissioned file review and patching."),
     ("/ui/qualia", "Qualia Lab", "Courtroom forensic deception audit."),
     ("/ui/learning", "Learning Index", "% Learned, exams, and calibration."),
     ("/ui/skills", "Skills Manager", "Candidate pipeline, paper review & chunk ingestion."),
@@ -1592,7 +1595,18 @@ def api_direct_chat(
         client.temperature = clamp_temperature(payload.temperature, settings=settings)
     if payload.max_output_tokens is not None:
         client.max_output_tokens = max(64, min(8192, int(payload.max_output_tokens)))
-    if payload.model and str(payload.model).strip() and str(payload.model).strip() not in {client.chat_model, "Sentinari 12B"}:
+    raw_m = str(payload.model or "").strip().lower()
+    approved_models = {
+        client.chat_model.lower(),
+        "sentinari 12b",
+        "sentinari",
+        "gemma",
+        "gemma 4",
+        "gemma-4",
+        "gemma-4-26b",
+        "gemma4",
+    }
+    if raw_m and raw_m not in approved_models and "gemma" not in raw_m and "sentinari" not in raw_m:
         return {
             "ok": False,
             "error": f"Model '{payload.model}' is not part of the approved runtime. Approved: {client.chat_model}.",
@@ -1638,6 +1652,60 @@ def api_direct_chat(
 
 
 from pydantic import BaseModel, Field
+
+
+class IdeProposeRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    instruction: str = Field(min_length=1, max_length=8000)
+
+
+class IdeApplyRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    expected_sha256: str = Field(min_length=64, max_length=64)
+    content: str = Field(max_length=2_000_000)
+
+
+@app.get("/api/gemma-ide/tree")
+def gemma_ide_tree(_: None = Depends(_admin_auth_dependency)) -> dict[str, Any]:
+    try:
+        return {"ok": True, "root": "D:/sentinari", "items": ide_list_tree()}
+    except Exception as ex:
+        raise HTTPException(status_code=400, detail=str(ex))
+
+
+@app.get("/api/gemma-ide/file")
+def gemma_ide_file(path: str = Query(..., max_length=500), _: None = Depends(_admin_auth_dependency)) -> dict[str, Any]:
+    try:
+        return {"ok": True, "file": ide_read_file(path)}
+    except Exception as ex:
+        raise HTTPException(status_code=400, detail=str(ex))
+
+
+@app.post("/api/gemma-ide/propose")
+def gemma_ide_propose(payload: IdeProposeRequest, _: None = Depends(_admin_auth_dependency)) -> dict[str, Any]:
+    try:
+        current = ide_read_file(payload.path)
+        prompt = (
+            "You are a controlled coding assistant. Review the supplied file and requested change. "
+            "Return JSON only with keys summary, new_content, tests, risks. Preserve unrelated content. "
+            "Do not access files, execute commands, or invent missing APIs.\n\n"
+            f"FILE: {payload.path}\nCURRENT SHA256: {current['sha256']}\n"
+            f"REQUEST:\n{payload.instruction}\n\nCURRENT CONTENT:\n{current['content']}"
+        )
+        proposal = get_gateway().chat_json([{"role": "user", "content": prompt}], temperature=0.0, max_tokens=8192)
+        if not isinstance(proposal, dict) or not isinstance(proposal.get("new_content"), str):
+            raise ValueError("Gemma returned no complete proposed file content.")
+        return {"ok": True, "proposal": {**proposal, "path": payload.path, "expected_sha256": current["sha256"]}}
+    except Exception as ex:
+        raise HTTPException(status_code=503, detail=f"Could not create a safe patch proposal: {ex}")
+
+
+@app.post("/api/gemma-ide/apply")
+def gemma_ide_apply(payload: IdeApplyRequest, _: None = Depends(_admin_auth_dependency)) -> dict[str, Any]:
+    try:
+        return {"ok": True, "file": ide_apply_file(payload.path, payload.expected_sha256, payload.content), "message": "Approved change applied."}
+    except Exception as ex:
+        raise HTTPException(status_code=409, detail=str(ex))
 
 
 class ContemporaryScrapeRequest(BaseModel):
@@ -2358,6 +2426,17 @@ def ui_direct(request: Request) -> HTMLResponse:
         template_name="direct_console.html",
         next_path="/ui/direct",
         missing_detail="direct_console.html template not found.",
+        left_rail=True,
+    )
+
+
+@app.get("/ui/gemma-ide", response_class=HTMLResponse)
+def ui_gemma_ide(request: Request) -> HTMLResponse:
+    return _render_authed_ui_template(
+        request,
+        template_name="gemma_ide.html",
+        next_path="/ui/gemma-ide",
+        missing_detail="gemma_ide.html template not found.",
         left_rail=True,
     )
 

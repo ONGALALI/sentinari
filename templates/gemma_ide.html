@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Gemma Lite IDE</title>
+  <style>
+    body{margin:0;background:#0b1020;color:#e5e7eb;font:14px system-ui, sans-serif}.wrap{display:grid;grid-template-columns:280px 1fr;min-height:100vh}.side{padding:18px;border-right:1px solid #29334d}.main{padding:22px;max-width:1200px}h1{margin-top:0}button,input,textarea{background:#111827;color:#e5e7eb;border:1px solid #405070;border-radius:6px;padding:8px}button{cursor:pointer}.tree{margin-top:14px;max-height:78vh;overflow:auto}.item{padding:5px;cursor:pointer;word-break:break-all}.item:hover{background:#1f2937}.muted{color:#94a3b8;font-size:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.panel{border:1px solid #29334d;border-radius:8px;padding:12px;background:#101827}.panel textarea{width:100%;box-sizing:border-box;min-height:440px;font:12px Consolas,monospace}.wide{grid-column:1/-1}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.danger{background:#991b1b;border-color:#b91c1c;color:white;font-weight:700}.ok{color:#86efac}.warn{color:#fbbf24}
+  </style>
+</head>
+<body>
+<div class="wrap"><aside class="side"><h2>Gemma Lite IDE</h2><div class="muted">Approved workspace: D:/sentinari<br>Protected folders and binary files are hidden.</div><div id="tree" class="tree">Loading...</div></aside>
+<main class="main"><h1>Permissioned File Workspace</h1><p class="muted">Gemma may inspect the selected file and propose a replacement. Nothing is written until you press <b>Approve &amp; Apply</b>.</p>
+<div class="panel"><div class="row"><b id="selected">No file selected</b><span id="status" class="muted"></span></div><textarea id="instruction" style="width:100%;box-sizing:border-box;margin-top:10px;min-height:70px" placeholder="Describe the change you want Gemma to propose..."></textarea><button id="propose" class="danger" style="margin-top:8px" disabled>Ask Gemma for a Patch Proposal</button></div>
+<div class="grid" style="margin-top:12px"><section class="panel"><h3>Current file</h3><textarea id="current" readonly></textarea></section><section class="panel"><h3>Proposed file</h3><textarea id="proposal"></textarea><div class="row"><button id="apply" class="danger" disabled>Approve &amp; Apply</button><span id="risk" class="warn"></span></div></section><section class="panel wide"><h3>Gemma summary / tests</h3><pre id="summary" class="muted" style="white-space:pre-wrap">No proposal yet.</pre></section></div>
+</main></div>
+<script>
+(() => {
+  const $=id=>document.getElementById(id); let selected='', sha='';
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  async function api(url,opt){const r=await fetch(url,opt);const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.detail||`Request failed (${r.status})`);return d;}
+  async function loadTree(){try{const d=await api('/api/gemma-ide/tree');$('tree').innerHTML=d.items.filter(x=>x.kind==='file').map(x=>`<div class="item" data-path="${esc(x.path)}">[file] ${esc(x.path)}</div>`).join('');document.querySelectorAll('.item').forEach(x=>x.onclick=()=>loadFile(x.dataset.path));}catch(e){$('tree').textContent=e.message;}}
+  async function loadFile(path){try{const d=await api('/api/gemma-ide/file?path='+encodeURIComponent(path));selected=d.file.path;sha=d.file.sha256;$('selected').textContent=selected;$('current').value=d.file.content;$('proposal').value='';$('summary').textContent='No proposal yet.';$('status').textContent=`SHA ${sha.slice(0,12)}...`;$('propose').disabled=false;$('apply').disabled=true;}catch(e){$('status').textContent=e.message;}}
+  $('propose').onclick=async()=>{if(!selected)return;$('propose').disabled=true;$('status').textContent='Gemma is preparing a proposal...';try{const d=await api('/api/gemma-ide/propose',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:selected,instruction:$('instruction').value})});const p=d.proposal;$('proposal').value=p.new_content||'';$('summary').textContent=`${p.summary||''}\n\nTests:\n${p.tests||''}`;$('risk').textContent=p.risks||'';$('apply').disabled=false;$('status').textContent='Proposal ready - review before applying.';}catch(e){$('status').textContent=e.message;}finally{$('propose').disabled=false;}};
+  $('apply').onclick=async()=>{if(!selected||!sha)return;if(!confirm('Apply this proposed change to the approved workspace?'))return;$('apply').disabled=true;try{const d=await api('/api/gemma-ide/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:selected,expected_sha256:sha,content:$('proposal').value})});sha=d.file.sha256;$('current').value=d.file.content;$('status').textContent='Approved change applied.';$('apply').disabled=true;}catch(e){$('status').textContent=e.message;$('apply').disabled=false;}};
+  loadTree();
+})();
+</script></body></html>

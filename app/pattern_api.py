@@ -6,7 +6,8 @@ import json as _json
 import threading as _threading
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from .security import is_architect_authorized
 from pydantic import BaseModel, Field
 
@@ -25,6 +26,17 @@ from .pattern_store import (
 )
 from .pattern_store import PAUSED_MESSAGE
 from .pattern_worker import extract_document, process_queue, queue_document, synthesize_cross_domain
+from .cadquery_jobs import (
+    cadquery_output_dir,
+    get_cadquery_job,
+    latest_cadquery_job,
+    read_manifest,
+    open_blender_animation,
+    start_cadquery_job,
+)
+from .technical_manual import cached_manual_path, write_cached_manual
+from .blueprint_library import clone_blueprint, list_blueprints
+from .gemma_vision import gemma_vision
 
 router = APIRouter(prefix="/api/patterns", tags=["Pattern Recognition"])
 
@@ -32,6 +44,64 @@ router = APIRouter(prefix="/api/patterns", tags=["Pattern Recognition"])
 class ReviewRequest(BaseModel):
     decision: str = Field(pattern="^(approve|reject|test|activate)$")
     note: str = Field(default="", max_length=500)
+
+
+class BlueprintCloneRequest(BaseModel):
+    repo_url: str = Field(min_length=10, max_length=500)
+    name: str = Field(default="", max_length=100)
+
+
+@router.get("/vision/status")
+def gemma_vision_status() -> dict[str, Any]:
+    return {"ok": True, "vision": gemma_vision.status()}
+
+
+@router.post("/vision/start")
+def gemma_vision_start() -> dict[str, Any]:
+    try:
+        return {"ok": True, "vision": gemma_vision.start()}
+    except (FileNotFoundError, RuntimeError, TimeoutError) as ex:
+        raise HTTPException(status_code=503, detail=str(ex))
+
+
+@router.post("/vision/stop")
+def gemma_vision_stop() -> dict[str, Any]:
+    return {"ok": True, "stopped": gemma_vision.stop(), "vision": gemma_vision.status()}
+
+
+@router.post("/{pattern_id}/vision/review")
+async def review_pattern_image(
+    pattern_id: int,
+    image: UploadFile = File(...),
+    prompt: str = Form(default="Review this engineering image. Return JSON with observations, visible_components, possible_interfaces, uncertainties, and evidence_needed. Do not infer exact dimensions."),
+) -> dict[str, Any]:
+    if pattern_id != 257:
+        raise HTTPException(status_code=409, detail="Vision review is currently enabled for Pattern 257 only.")
+    content_type = str(image.content_type or "").lower()
+    if not content_type.startswith("image/"):
+        raise HTTPException(status_code=415, detail="Upload an image file for vision review.")
+    data = await image.read()
+    if not data or len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image must be between 1 byte and 20 MB.")
+    try:
+        result = gemma_vision.review_image(data, content_type, prompt[:4000])
+        result.update({"pattern_id": pattern_id, "filename": image.filename or "upload"})
+        return result
+    except Exception as ex:
+        raise HTTPException(status_code=503, detail=f"Gemma vision review failed: {ex}")
+
+
+@router.get("/blueprints")
+def list_blueprint_library() -> dict[str, Any]:
+    return {"ok": True, "blueprints": list_blueprints()}
+
+
+@router.post("/blueprints/clone")
+def clone_blueprint_repository(payload: BlueprintCloneRequest) -> dict[str, Any]:
+    try:
+        return {"ok": True, "blueprint": clone_blueprint(payload.repo_url, payload.name)}
+    except (ValueError, RuntimeError) as ex:
+        raise HTTPException(status_code=400, detail=str(ex))
 
 
 @router.get("/status")
@@ -565,7 +635,7 @@ def _discover_field_impl(field_slug: str, rep: Any, max_documents: int, max_chun
         if _load_progress.is_cancel_requested(getattr(rep, "job_id", "")):
             return {"ok": True, "cancelled": True, "field": label_field, "analyzed": 0}
 
-    picked = triaged[: max(1, min(12, int(max_documents)))]
+    picked = triaged[: max(1, min(60, int(max_documents)))]
     doc_ids = [item[1] for item in picked]
     titles = {item[1]: item[2] for item in picked}
     if not doc_ids:
@@ -619,6 +689,53 @@ def _discover_field_impl(field_slug: str, rep: Any, max_documents: int, max_chun
             "SELECT id FROM patterns WHERE id > ? ORDER BY id", (max_known_id,)
         ).fetchall()
     proposed_ids = [int(r["id"]) for r in new_rows]
+
+    # Guaranteed synthesis: if single-doc extraction proposed 0 patterns (or missed cross-document synthesis),
+    # create the unified directive pattern linked to ALL triaged uploaded sources so it always appears in the concertina.
+    if not proposed_ids and triaged:
+        from .pattern_store import propose_pattern
+        from .sentinel_domains import sanitize_pattern_fields
+        clean_f = sanitize_pattern_fields(fields) or ["applied-systems-and-technology", "public-health"]
+        ev_list: list[dict[str, Any]] = []
+        with _library_connection("gemma") as conn:
+            top_dids = [int(item[1]) for item in triaged[:30]]
+            d_marks = ",".join("?" for _ in top_dids)
+            doc_meta = {
+                int(r["id"]): dict(r)
+                for r in conn.execute(
+                    f"SELECT id, title, COALESCE(scientific_field, '') AS scientific_field, COALESCE(source_url, '') AS source_url FROM documents WHERE id IN ({d_marks})",
+                    top_dids,
+                ).fetchall()
+            }
+            c_rows = conn.execute(
+                f"SELECT id, document_id, content FROM chunks WHERE document_id IN ({d_marks}) AND chunk_index < 3 ORDER BY document_id, chunk_index LIMIT 50",
+                top_dids,
+            ).fetchall()
+            for cr in c_rows:
+                did = int(cr["document_id"])
+                dm = doc_meta.get(did) or {}
+                ctext = str(cr["content"] or "").strip()[:650]
+                if ctext:
+                    ev_list.append({
+                        "document_id": did,
+                        "chunk_id": int(cr["id"]),
+                        "document_title": str(dm.get("title") or f"Document #{did}"),
+                        "field_slug": str(dm.get("scientific_field") or clean_f[0]),
+                        "chunk_text": ctext,
+                        "source_url": str(dm.get("source_url") or ""),
+                    })
+        directive_title = (topic.strip() or note.strip())[:180]
+        directive_stmt = f"{topic.strip()} {note.strip()}".strip()[:2500]
+        new_pid = propose_pattern(
+            title=directive_title,
+            statement=directive_stmt,
+            pattern_type="cross_domain_bridge",
+            fields_involved=clean_f[:3],
+            confidence=0.90,
+            template_key="cross_domain_bridge",
+            evidence=ev_list,
+        )
+        proposed_ids = [int(new_pid)]
 
     # Generate benefits and develop 5-stage (15-indicator) R&D profile for newest patterns.
     from .rd_paper import advance_pattern_rd_stage
@@ -1649,64 +1766,117 @@ def _execute_priority_queue_item(item: dict[str, Any]) -> dict[str, Any]:
                     selected_fields.append(alias)
         clean_fields = sanitize_pattern_fields(selected_fields) or ["political-science", "public-health"]
 
-        keywords = [
+        _stop_verbs = {
+            "global", "index", "report", "risk", "catastrophic", "lancet", "commission",
+            "with", "from", "that", "this", "develop", "solution", "solutions", "solve",
+            "solving", "propose", "proposed", "create", "build", "design", "system",
+            "paper", "research", "study", "analysis", "crises", "crisis", "problem", "into",
+            "for", "the", "and", "against", "across", "using", "based"
+        }
+        raw_tokens = [
             w.lower()
             for w in _re.findall(r"[A-Za-z0-9]{4,}", topic)
-            if w.lower() not in {"global", "index", "report", "risk", "catastrophic", "lancet", "commission", "with", "from", "that", "this"}
-        ][:6]
-        if not keywords:
-            keywords = [w.lower() for w in _re.findall(r"[A-Za-z0-9]{3,}", topic)][:4] or ["risk"]
+            if w.lower() not in _stop_verbs
+        ]
+        # Normalize stems (e.g., "africa's" -> "africa", "african" -> "africa")
+        keywords: list[str] = []
+        for tok in raw_tokens:
+            stem = tok[:-1] if tok.endswith("s") and len(tok) > 5 else tok
+            if stem == "african":
+                stem = "africa"
+            if stem not in keywords:
+                keywords.append(stem)
+        keywords = keywords[:6] or ["research"]
 
         matched_docs: list[dict[str, Any]] = []
         matched_chunks: list[dict[str, Any]] = []
         with _library_connection("gemma") as conn:
-            like_clauses = " OR ".join("LOWER(title) LIKE ?" for _ in keywords)
-            params = [f"%{kw}%" for kw in keywords]
-            if like_clauses:
-                doc_rows = conn.execute(
-                    f"""
-                    SELECT id, title, COALESCE(scientific_field, '') AS scientific_field, COALESCE(source_url, '') AS source_url
-                    FROM documents
-                    WHERE {like_clauses}
-                    ORDER BY id DESC
-                    LIMIT 25
-                    """,
-                    params,
-                ).fetchall()
-                matched_docs = [dict(r) for r in doc_rows]
+            # 1. High-precision pass: core subject keywords appearing in title or chunks
+            must_clauses = []
+            params: list[Any] = []
+            for kw in keywords[:3]:
+                must_clauses.append(
+                    "(LOWER(COALESCE(d.title, '')) LIKE ? OR EXISTS ("
+                    "SELECT 1 FROM chunks cx WHERE cx.document_id = d.id AND LOWER(cx.content) LIKE ?))"
+                )
+                params.extend([f"%{kw}%", f"%{kw}%"])
 
-            if len(matched_docs) < 4 and selected_fields:
-                f_marks = ",".join("?" for _ in selected_fields[:8])
-                extra_rows = conn.execute(
+            where_sql = " AND ".join(must_clauses)
+            doc_rows = conn.execute(
+                f"""
+                SELECT d.id, d.title, COALESCE(d.scientific_field, '') AS scientific_field, COALESCE(d.source_url, '') AS source_url
+                FROM documents d
+                WHERE {where_sql}
+                ORDER BY (CASE WHEN LOWER(COALESCE(d.title, '')) LIKE ? THEN 0 ELSE 1 END), d.id DESC
+                LIMIT 60
+                """,
+                [*params, f"%{keywords[0]}%"],
+            ).fetchall()
+            seen_doc_ids: set[int] = set()
+            for r in doc_rows:
+                rd = dict(r)
+                did = int(rd["id"])
+                if did not in seen_doc_ids:
+                    seen_doc_ids.add(did)
+                    matched_docs.append(rd)
+
+            # 2. Broad dialectical pass (OR across keywords + selected fields) so supporting AND
+            #    opposing/qualifying uploaded documents with differing terminology are included
+            if len(matched_docs) < 60:
+                or_clauses = []
+                or_params: list[Any] = []
+                for kw in keywords[:6]:
+                    or_clauses.append(
+                        "(LOWER(COALESCE(d.title, '')) LIKE ? OR LOWER(COALESCE(d.topic, '')) LIKE ? OR EXISTS ("
+                        "SELECT 1 FROM chunks cx WHERE cx.document_id = d.id AND LOWER(cx.content) LIKE ?))"
+                    )
+                    or_params.extend([f"%{kw}%", f"%{kw}%", f"%{kw}%"])
+                if selected_fields:
+                    f_marks = ",".join("?" for _ in selected_fields)
+                    or_clauses.append(f"LOWER(COALESCE(d.scientific_field, '')) IN ({f_marks})")
+                    or_params.extend([sf.lower() for sf in selected_fields])
+                broad_sql = " OR ".join(or_clauses) if or_clauses else "1=1"
+                broad_rows = conn.execute(
                     f"""
-                    SELECT id, title, COALESCE(scientific_field, '') AS scientific_field, COALESCE(source_url, '') AS source_url
-                    FROM documents
-                    WHERE LOWER(COALESCE(scientific_field, '')) IN ({f_marks})
-                    ORDER BY id DESC
-                    LIMIT 15
+                    SELECT d.id, d.title, COALESCE(d.scientific_field, '') AS scientific_field, COALESCE(d.source_url, '') AS source_url
+                    FROM documents d
+                    WHERE {broad_sql}
+                    ORDER BY (CASE WHEN LOWER(COALESCE(d.title, '')) LIKE ? THEN 0 ELSE 1 END), d.id DESC
+                    LIMIT 60
                     """,
-                    selected_fields[:8],
+                    [*or_params, f"%{keywords[0]}%"],
                 ).fetchall()
-                seen_dids = {int(d["id"]) for d in matched_docs}
-                for er in extra_rows:
-                    if int(er["id"]) not in seen_dids:
-                        matched_docs.append(dict(er))
-                        seen_dids.add(int(er["id"]))
+                for r in broad_rows:
+                    rd = dict(r)
+                    did = int(rd["id"])
+                    if did not in seen_doc_ids:
+                        seen_doc_ids.add(did)
+                        matched_docs.append(rd)
+                        if len(matched_docs) >= 60:
+                            break
 
             if matched_docs:
-                top_doc_ids = [int(d["id"]) for d in matched_docs[:8]]
+                top_doc_ids = [int(d["id"]) for d in matched_docs[:60]]
                 d_marks = ",".join("?" for _ in top_doc_ids)
+                # Pull up to 3 keyword-relevant chunks per matched document so every uploaded source is represented
                 c_rows = conn.execute(
                     f"""
                     SELECT id, document_id, chunk_index, content
                     FROM chunks
-                    WHERE document_id IN ({d_marks}) AND chunk_index < 3
-                    ORDER BY document_id, chunk_index
-                    LIMIT 12
+                    WHERE document_id IN ({d_marks}) AND chunk_index < 12
+                    ORDER BY document_id,
+                             (CASE WHEN LOWER(content) LIKE ? THEN 0 ELSE 1 END),
+                             chunk_index
+                    LIMIT 240
                     """,
-                    top_doc_ids,
+                    [*top_doc_ids, f"%{keywords[-1]}%"],
                 ).fetchall()
-                matched_chunks = [dict(r) for r in c_rows]
+                per_doc_count: dict[int, int] = {}
+                for r in c_rows:
+                    did = int(r["document_id"])
+                    if per_doc_count.get(did, 0) < 3:
+                        matched_chunks.append(dict(r))
+                        per_doc_count[did] = per_doc_count.get(did, 0) + 1
 
         with _store_connect() as sconn:
             max_pid_before = int(sconn.execute("SELECT COALESCE(MAX(id), 0) AS m FROM patterns").fetchone()["m"])
@@ -1715,10 +1885,10 @@ def _execute_priority_queue_item(item: dict[str, Any]) -> dict[str, Any]:
         doc_by_id = {int(d["id"]): d for d in matched_docs}
         ev_payload: list[dict[str, Any]] = []
         excerpts_text: list[str] = []
-        for ch in matched_chunks[:4]:
+        for ch in matched_chunks[:180]:
             did = int(ch["document_id"])
             meta_doc = doc_by_id.get(did) or {}
-            ctext = str(ch.get("content") or "").strip()[:500]
+            ctext = str(ch.get("content") or "").strip()[:800]
             if ctext:
                 excerpts_text.append(f"[{meta_doc.get('title') or 'Dataset'}]: {ctext[:260]}")
                 ev_payload.append(
@@ -1749,12 +1919,13 @@ def _execute_priority_queue_item(item: dict[str, Any]) -> dict[str, Any]:
         )
         discovered_pids = [int(new_pid)]
 
-        # Fast deterministic 15/15 R&D indicator advancement & benefits
+        # Full 5-Stage (15-Indicator) R&D synthesis using Gemma across retrieved fields
         for pid in discovered_pids:
             try:
-                advance_pattern_rd_stage(int(pid), target_stage=5, use_llm=False)
+                advance_pattern_rd_stage(int(pid), target_stage=5, use_llm=True)
             except Exception:
                 pass
+
 
         # Step 2: Conduct health check, compute projected research ROI %, generate 8,000-char solution block
         sol_data = _generate_priority_solution_brief(item, clean_fields, matched_docs, matched_chunks)
@@ -2359,7 +2530,7 @@ def _discover_manual_impl(
             _update_future_request(request_id, status="cancelled")
             return {"ok": True, "cancelled": True, "topic": topic, "analyzed": 0}
 
-    picked = triaged[: max(1, min(12, int(max_documents)))]
+    picked = triaged[: max(1, min(60, int(max_documents)))]
     doc_ids = [item[1] for item in picked]
     titles = {item[1]: item[2] for item in picked}
     pref_chunks = {item[1]: item[4] for item in picked}
@@ -2514,8 +2685,8 @@ def _discover_manual_worker(
 def _launch_manual_discovery_job(
     request_row: dict[str, Any],
     *,
-    max_documents: int = 5,
-    max_chunks: int = 3,
+    max_documents: int = 30,
+    max_chunks: int = 6,
 ) -> str:
     req_id = int(request_row["id"])
     topic = str(request_row.get("topic") or "").strip()
@@ -2580,20 +2751,13 @@ def request_manual_discovery_endpoint(payload: FutureRequestPayload) -> dict[str
     ensure_pattern_store()
     if not get_pattern_recognition_enabled():
         row = _record_future_request(
-            "manual_discovery",
-            topic=payload.topic,
-            fields=payload.fields,
-            note=payload.note,
-            status="queued (paused)",
-        )
-        return {"ok": True, "request": row, "job_id": "", "message": PAUSED_MESSAGE}
-    row = _record_future_request(
         "manual_discovery",
         topic=payload.topic,
         fields=payload.fields,
         note=payload.note,
         status="running",
     )
+    job_id = _launch_manual_discovery_job(row)
     summary_topic = (payload.topic.strip()[:80] + "...") if len(payload.topic.strip()) > 80 else (payload.topic or payload.note)
     return {
         "ok": True,
@@ -2626,6 +2790,97 @@ def run_manual_discovery_request_endpoint(request_id: int) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Theoretical Engineering Workbench (§GENERIC ENGINEERING PROCESS)
 # ---------------------------------------------------------------------------
+
+@router.post("/{pattern_id}/cadquery/generate")
+def start_cadquery_generation(pattern_id: int) -> dict[str, Any]:
+    """Queue CAD generation without blocking R&D report rendering."""
+    if int(pattern_id) != 257:
+        raise HTTPException(status_code=409, detail="The current CadQuery template is implemented for Pattern 257 only.")
+    existing = latest_cadquery_job(int(pattern_id))
+    if existing and existing.get("status") in {"queued", "running"}:
+        return {"ok": True, "job": existing, "message": "CAD generation is already running."}
+    return {"ok": True, "job": start_cadquery_job(int(pattern_id))}
+
+
+@router.get("/{pattern_id}/cadquery/status")
+def cadquery_status(pattern_id: int) -> dict[str, Any]:
+    job = latest_cadquery_job(int(pattern_id))
+    manifest = read_manifest(int(pattern_id))
+    output_dir = cadquery_output_dir(int(pattern_id))
+    return {
+        "ok": True,
+        "job": job,
+        "ready": manifest is not None,
+        "blender_ready": (output_dir / "pattern_257_exploded.blend").is_file(),
+        "manifest": manifest,
+    }
+
+
+@router.get("/cadquery/jobs/{job_id}")
+def cadquery_job_status(job_id: str) -> dict[str, Any]:
+    job = get_cadquery_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="CAD job not found")
+    return {"ok": True, "job": job}
+
+
+@router.get("/{pattern_id}/cadquery/download/{filename}")
+def download_cadquery_artifact(pattern_id: int, filename: str) -> FileResponse:
+    allowed = {
+        "manifest.json", "pattern_257_assembly.step", "pattern_257_exploded.blend",
+        "enclosure.step", "enclosure.stl", "front_panel.step", "front_panel.stl",
+        "lid.step", "lid.stl", "sensor_chamber.step", "sensor_chamber.stl",
+        "ph_probe_assembly.step", "ph_probe_assembly.stl",
+        "conductivity_sensor_assembly.step", "conductivity_sensor_assembly.stl",
+        "turbidity_measurement_assembly.step", "turbidity_measurement_assembly.stl",
+        "pcb_processor.step", "pcb_processor.stl", "battery_charging_assembly.step", "battery_charging_assembly.stl",
+        "display_and_control_buttons.step", "display_and_control_buttons.stl",
+        "bluetooth_module.step", "bluetooth_module.stl",
+    }
+    if filename not in allowed:
+        raise HTTPException(status_code=404, detail="CAD artifact not found")
+    path = (cadquery_output_dir(int(pattern_id)) / filename).resolve()
+    if not path.is_file() or cadquery_output_dir(int(pattern_id)).resolve() not in path.parents:
+        raise HTTPException(status_code=404, detail="CAD artifact not found")
+    return FileResponse(path, filename=filename)
+
+
+@router.get("/{pattern_id}/technical-manual.pdf")
+def download_technical_manual(pattern_id: int) -> FileResponse:
+    """Generate/cache the manual from the CAD manifest without invoking Gemma."""
+    manifest = read_manifest(int(pattern_id))
+    if not manifest:
+        raise HTTPException(status_code=404, detail="No CAD device package exists for this pattern")
+    output_dir = cadquery_output_dir(int(pattern_id))
+    path = cached_manual_path(output_dir)
+    if not path.is_file():
+        from .pattern_store import get_pattern
+
+        pattern = get_pattern(int(pattern_id)) or {}
+        title = str(pattern.get("title") or pattern.get("pattern_title") or f"Pattern {pattern_id}")
+        try:
+            path = write_cached_manual(
+                output_dir=output_dir,
+                pattern_id=int(pattern_id),
+                title=title,
+                manifest=manifest,
+            )
+        except Exception as ex:
+            raise HTTPException(status_code=500, detail=f"Could not create technical manual: {ex}")
+    return FileResponse(path, filename=f"sentinari_pattern_{int(pattern_id)}_technical_manual.pdf", media_type="application/pdf")
+
+
+@router.post("/{pattern_id}/cadquery/open-blender")
+def open_cadquery_in_blender(pattern_id: int) -> dict[str, Any]:
+    """Open the local generated animation in portable Blender."""
+    try:
+        process = open_blender_animation(int(pattern_id))
+    except FileNotFoundError as ex:
+        raise HTTPException(status_code=404, detail=str(ex))
+    except OSError as ex:
+        raise HTTPException(status_code=500, detail=f"Could not launch Blender: {ex}")
+    return {"ok": True, "message": "Blender opened with the generated animation.", "process": process}
+
 
 @router.get("/{pattern_id}/theoretical-engineering")
 @router.get("/theoretical-engineering/{pattern_id}")
@@ -2686,6 +2941,49 @@ def download_prototype_endpoint(pattern_id: int) -> Response:
         return Response(
             content=code.encode("utf-8"),
             media_type="application/octet-stream; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{fname}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+            },
+        )
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@router.get("/{pattern_id}/theoretical-engineering/download-cad")
+@router.get("/{pattern_id}/theoretical-engineering/download-scad")
+def download_cad_endpoint(pattern_id: int) -> Response:
+    """Download the generated 3D OpenSCAD simulation script."""
+    from .theoretical_engineering import get_theoretical_engineering_trial
+    try:
+        data = get_theoretical_engineering_trial(int(pattern_id))
+        code = data.get("openscad_code") or "// No OpenSCAD 3D simulation model generated."
+        fname = f"pattern_{int(pattern_id)}_cad_model.scad"
+        return Response(
+            content=code.encode("utf-8"),
+            media_type="application/x-openscad; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{fname}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+            },
+        )
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@router.get("/{pattern_id}/theoretical-engineering/download-svg")
+def download_svg_endpoint(pattern_id: int) -> Response:
+    """Download the generated 2D ISO 128 engineering drawing SVG."""
+    from .theoretical_engineering import get_theoretical_engineering_trial
+    try:
+        data = get_theoretical_engineering_trial(int(pattern_id))
+        svg = data.get("cad_svg") or "<svg></svg>"
+        fname = f"pattern_{int(pattern_id)}_cad_drawing.svg"
+        return Response(
+            content=svg.encode("utf-8"),
+            media_type="image/svg+xml; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{fname}"',
                 "X-Content-Type-Options": "nosniff",

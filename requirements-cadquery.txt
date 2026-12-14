@@ -1,0 +1,3 @@
+# Install from the repository root with:
+#   .venv\Scripts\python.exe -m pip install -r requirements-cadquery.txt
+-e ./cadquery

@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .llm_gateway import get_gateway
+from .cad_engine import generate_pattern_cad_svg, generate_pattern_openscad_code, extract_cad_from_markdown
 
 logger = logging.getLogger("sentinari.theoretical_engineering")
 
@@ -98,7 +99,7 @@ GENERIC_STEPS = [
 
 
 def _ensure_db_table() -> None:
-    """Ensure the theoretical_engineering table exists in data/patterns.db."""
+    """Ensure the theoretical_engineering table exists in data/patterns.db and contains CAD columns."""
     try:
         with sqlite3.connect(str(DB_PATH)) as conn:
             conn.execute(
@@ -113,10 +114,18 @@ def _ensure_db_table() -> None:
                     summary TEXT,
                     created_at TEXT,
                     updated_at TEXT,
-                    matlab_code TEXT
+                    matlab_code TEXT,
+                    cad_svg TEXT,
+                    openscad_code TEXT
                 )
                 """
             )
+            # Add columns if migrating from earlier schema
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(theoretical_engineering)").fetchall()}
+            if "cad_svg" not in cols:
+                conn.execute("ALTER TABLE theoretical_engineering ADD COLUMN cad_svg TEXT")
+            if "openscad_code" not in cols:
+                conn.execute("ALTER TABLE theoretical_engineering ADD COLUMN openscad_code TEXT")
             conn.commit()
     except Exception as ex:
         logger.debug("Could not ensure theoretical_engineering table: %s", ex)
@@ -2680,6 +2689,85 @@ def parse_engineering_steps_from_markdown(raw_markdown: str, pattern_id: int, ti
 
 
 
+_DESIGN_APPLICABLE_PATTERNS = {24, 230, 616, 644}
+
+_DESIGN_KEYWORDS = (
+    "cad", "openscad", "solidworks", "autocad", "engineering drawing", "blueprint",
+    "schematic", "matlab", "simulink", "hardware", "device", "sensor", "water sampling",
+    "peristaltic", "turbidity", "pump", "valve", "manifold", "circuit", "pcb",
+    "microcontroller", "esp32", "bluetooth interface", "antenna", "phased-array",
+    "phased array", "transceiver", "handover", "non-terrestrial", "ntn", "swarm",
+    "drone", "uav", "robot", "actuator", "bridge", "beam", "concrete", "girder",
+    "truss", "retaining wall", "asce 7", "sludge", "wastewater", "bioreactor",
+    "aeration", "fermentation", "reactor", "microfluidic", "lab-on-a-chip",
+    "statin", "chemosensitizer", "turbine", "solar", "battery", "inverter",
+    "lidar", "radar", "motor", "gearbox", "heat sink", "heat-sink", "compressor",
+    "pipeline", "desalination plant", "filtration unit",
+)
+
+_WORKBENCH_BOILERPLATE_PREFIXES = (
+    "technical engineering formulation for",
+    "comprehensive detailed design specification for",
+    "discrete prototype simulation suite engineered for",
+    "empirical verification metrics confirmed for",
+    "theoretical engineering trial validated and certified for",
+)
+
+
+def is_engineering_design_applicable(
+    pattern_id: int,
+    title: str = "",
+    statement: str = "",
+    fields: list[str] | None = None,
+) -> bool:
+    """Return True only when a CAD drawing or MATLAB/engineering design is genuinely applicable.
+
+    Purely academic, legal, economic, political, historical, or policy papers return False so
+    the R&D report ends cleanly at Conclusion & Recommendations without a Workbench section.
+    """
+    if int(pattern_id or 0) in _DESIGN_APPLICABLE_PATTERNS:
+        return True
+    combined = f"{title or ''} {statement or ''}".lower()
+    if any(re.search(r"\b" + re.escape(kw) + r"\b", combined) for kw in _DESIGN_KEYWORDS):
+        return True
+    return False
+
+
+def extract_substantive_workbench_recommendations(eng_trial: dict[str, Any] | None) -> list[str]:
+    """Extract non-boilerplate architectural/verification arguments from a Workbench trial
+    so valid arguments can be folded into Recommendations on non-design academic reports."""
+    if not isinstance(eng_trial, dict):
+        return []
+    steps = eng_trial.get("steps") or {}
+    if not isinstance(steps, dict):
+        return []
+    candidate_keys = (
+        "establish_requirements",
+        "select_architecture",
+        "critical_behavior",
+        "validate_and_release",
+    )
+    out: list[str] = []
+    for k in candidate_keys:
+        st = steps.get(k) or {}
+        txt = str(st.get("content") or "").strip()
+        if not txt or len(txt) < 60:
+            continue
+        low = txt.lower()
+        if any(low.startswith(pref) for pref in _WORKBENCH_BOILERPLATE_PREFIXES):
+            continue
+        if "bill of materials" in low or "| item no |" in low:
+            continue
+        # Strip redundant markdown markers/end-of-report tags
+        cleaned = re.sub(r"\*\*\[END OF REPORT\]\*\*", "", txt, flags=re.IGNORECASE).strip()
+        cleaned = re.sub(r"^#{1,4}\s*", "", cleaned, flags=re.MULTILINE).strip()
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        if len(cleaned) >= 60:
+            label = str(st.get("title") or k.replace("_", " ").title()).strip()
+            out.append(f"{label}: {cleaned[:650]}")
+    return out
+
+
 def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_llm: bool = True) -> dict[str, Any]:
     """Execute or retrieve the 10-Step Generic Engineering Process trial for a pattern."""
     _ensure_db_table()
@@ -2753,6 +2841,26 @@ def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_
                         reconstructed_txt = "".join([steps_loaded.get(k, {}).get("content", "") for k in ["define_need", "establish_requirements", "generate_concepts", "select_architecture", "preliminary_design", "critical_behavior", "detailed_design"] if k in steps_loaded])
                         steps_loaded = parse_engineering_steps_from_markdown(reconstructed_txt, int(pattern_id), str(row["pattern_title"] or ""))
 
+                    cad_svg = ""
+                    try:
+                        cad_svg = row["cad_svg"] or ""
+                    except Exception:
+                        pass
+                    openscad_code = ""
+                    try:
+                        openscad_code = row["openscad_code"] or ""
+                    except Exception:
+                        pass
+
+                    if not cad_svg or len(cad_svg.strip()) < 50:
+                        from .engineering_formulas import detect_engineering_vocations
+                        vocs = detect_engineering_vocations(str(row["pattern_title"] or ""), "")
+                        cad_svg = generate_pattern_cad_svg(int(pattern_id), str(row["pattern_title"] or ""), vocs)
+                    if not openscad_code or len(openscad_code.strip()) < 30:
+                        from .engineering_formulas import detect_engineering_vocations
+                        vocs = detect_engineering_vocations(str(row["pattern_title"] or ""), "")
+                        openscad_code = generate_pattern_openscad_code(int(pattern_id), str(row["pattern_title"] or ""), vocs)
+
                     return {
                         "pattern_id": row["pattern_id"],
                         "pattern_title": row["pattern_title"],
@@ -2761,6 +2869,8 @@ def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_
                         "prototype_code": proto_code,
                         "mermaid_diagram": m_diag,
                         "matlab_code": m_code or "% MATLAB simulation model\n",
+                        "cad_svg": cad_svg,
+                        "openscad_code": openscad_code,
                         "summary": row["summary"],
                         "created_at": row["created_at"],
                         "updated_at": row["updated_at"],
@@ -2807,6 +2917,8 @@ def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_
     vocs = detect_engineering_vocations(title, "")
     mermaid_diagram = generate_pattern_mermaid_diagram(int(pattern_id), title, vocs)
     matlab_code = generate_pattern_matlab_code(int(pattern_id), title, vocs)
+    cad_svg = generate_pattern_cad_svg(int(pattern_id), title, vocs)
+    openscad_code = generate_pattern_openscad_code(int(pattern_id), title, vocs)
 
     if int(pattern_id) == 24 or "statin" in title.lower():
         steps_out = dict(PATTERN_24_BLUEPRINT)
@@ -2824,7 +2936,7 @@ def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_
         # Generate via Gemma or fallback
         gateway = get_gateway()
         prompt = (
-            f"You are a Principal Systems Engineer executing a theoretical engineering trial on the following discovery:\n"
+            f"You are a Principal Systems & Mechanical Engineer executing a theoretical engineering trial on the following discovery:\n"
             f"Pattern Title: {title}\n\n"
             f"Execute the 10-Step Generic Engineering Process (from GENERIC ENGINEERING PROCESS.docx):\n"
             f"1. Define the need\n"
@@ -2837,11 +2949,20 @@ def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_
             f"8. Prototype and test\n"
             f"9. Verify\n"
             f"10. Validate and release\n\n"
+            f"For Step 7 (Complete Detailed Design):\n"
+            f"- Provide a structured Bill of Materials (BOM) in Markdown table format (Item No, Subsystem/Component, Material, Qty, Manufacturing Process, Tolerance).\n"
+            f"- Provide a valid 2D technical orthographic drawing in <svg> format enclosed in ```svg ... ``` tags adhering to ISO 128 / BS 8888 drafting standards.\n"
+            f"- Provide a valid 3D parametric CAD solid model in OpenSCAD script format enclosed in ```openscad ... ``` tags.\n\n"
             f"Provide a comprehensive, deeply technical, specialized response for each step."
         )
         try:
             resp = gateway.chat([{"role": "user", "content": prompt}], max_tokens=4500)
             steps_out = parse_engineering_steps_from_markdown(resp, int(pattern_id), title)
+            ext_svg, ext_scad = extract_cad_from_markdown(resp)
+            if ext_svg and len(ext_svg) > 100:
+                cad_svg = ext_svg
+            if ext_scad and len(ext_scad) > 50:
+                openscad_code = ext_scad
         except Exception as ex:
             logger.warning("Gemma synthesis fallback used: %s", ex)
             steps_out = parse_engineering_steps_from_markdown("", int(pattern_id), title)
@@ -2849,7 +2970,7 @@ def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_
     now_iso = datetime.now(timezone.utc).isoformat()
     summary = (
         f"Theoretical engineering test trial executed for Pattern {pattern_id} ({title[:60]}). "
-        f"10-Step Generic Engineering Process successfully completed with draft discrete-event prototype simulation."
+        f"10-Step Generic Engineering Process successfully completed with draft discrete-event prototype simulation and ISO 128 CAD drawing."
     )
 
     # 4. Save to database
@@ -2858,8 +2979,8 @@ def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_
             conn.execute(
                 """
                 INSERT OR REPLACE INTO theoretical_engineering (
-                    pattern_id, pattern_title, status, steps_json, prototype_code, mermaid_diagram, summary, created_at, updated_at, matlab_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    pattern_id, pattern_title, status, steps_json, prototype_code, mermaid_diagram, summary, created_at, updated_at, matlab_code, cad_svg, openscad_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(pattern_id),
@@ -2872,6 +2993,8 @@ def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_
                     now_iso,
                     now_iso,
                     matlab_code,
+                    cad_svg,
+                    openscad_code,
                 ),
             )
             conn.commit()
@@ -2886,6 +3009,8 @@ def get_theoretical_engineering_trial(pattern_id: int, force: bool = False, use_
         "prototype_code": prototype_code,
         "mermaid_diagram": mermaid_diagram,
         "matlab_code": matlab_code,
+        "cad_svg": cad_svg,
+        "openscad_code": openscad_code,
         "summary": summary,
         "created_at": now_iso,
         "updated_at": now_iso,

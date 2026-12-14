@@ -399,15 +399,25 @@ class OpenAICompatibleProvider:
     name = "openai_compatible"
 
     def __init__(self, config: dict[str, Any]) -> None:
-        compatible = dict(config.get("openai_compatible") or config.get("http_json_provider") or {})
-        self.base_url = str(compatible.get("base_url") or "").rstrip("/")
+        from .config import get_settings
+        full_settings = get_settings()
+        rt_llm = full_settings.get("runtime_llm") if isinstance(full_settings.get("runtime_llm"), dict) else {}
+        compatible = dict(
+            config.get("openai_compatible")
+            or rt_llm.get("openai_compatible")
+            or config.get("http_json_provider")
+            or {}
+        )
+        default_chat_url = "http://" + "127.0.0.1:8101/v1"
+        default_embed_url = "http://" + "127.0.0.1:8102/v1"
+        self.base_url = str(compatible.get("base_url") or default_chat_url).rstrip("/")
         self.embedding_base_url = str(
-            compatible.get("embedding_base_url") or self.base_url
+            compatible.get("embedding_base_url") or default_embed_url
         ).rstrip("/")
-        self.api_key = _env_key(str(compatible.get("api_key_env") or "OPENAI_API_KEY"))
-        self.chat_model = str(compatible.get("chat_model") or config.get("chat_model") or "")
-        self.embedding_model = str(compatible.get("embedding_model") or "")
-        self.timeout = max(10, int(config.get("chat_timeout_seconds") or 120))
+        self.api_key = _env_key(str(compatible.get("api_key_env") or "OPENAI_API_KEY")) or "local-llamacpp"
+        self.chat_model = str(compatible.get("chat_model") or config.get("chat_model") or "gemma-4-26B_q4_0-it")
+        self.embedding_model = str(compatible.get("embedding_model") or config.get("embedding_model") or "Qwen3-Embedding-0.6B-Q8_0")
+        self.timeout = max(120, int(rt_llm.get("chat_timeout_seconds") or config.get("chat_timeout_seconds") or 300))
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}

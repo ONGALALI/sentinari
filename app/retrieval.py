@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sqlite3
 from typing import Any
 
@@ -22,7 +23,18 @@ def _fts_query_from_text(query: str) -> str:
     if not tokens:
         return ""
     tokens = tokens[:8]
-    return " OR ".join(f'"{t}"' for t in tokens)
+    return " AND ".join(f'"{t}"' for t in tokens)
+
+
+def _topic_query_tokens(query: str) -> list[str]:
+    stop = {"the", "and", "for", "with", "that", "this", "what", "does", "how", "why", "when", "where"}
+    return list(
+        dict.fromkeys(
+            token
+            for token in re.findall(r"[a-z0-9]{3,}", str(query or "").lower())
+            if token not in stop
+        )
+    )
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -118,10 +130,10 @@ def _pg_query_tokens(query: str) -> tuple[list[str], list[str]]:
 
 def _pg_tsquery_from_text(query: str) -> str:
     tokens, specific = _pg_query_tokens(query)
-    chosen = specific if specific else tokens
+    chosen = tokens
     if not chosen:
         return ""
-    return " | ".join(chosen[:10])
+    return " & ".join(chosen[:10])
 
 
 def search_chunks(
@@ -372,19 +384,6 @@ def _search_library_chunks_pg(
         source_collection=source_collection,
         candidate_cap=candidate_cap,
     )
-    if not fts_rows and specific and len(tokens) > len(specific):
-        fallback_tsq = " | ".join(tokens[:10])
-        fts_rows = _run_pg_fts_query(
-            conn,
-            fallback_tsq,
-            module=module,
-            topic=topic,
-            scientific_field=scientific_field,
-            vocational_discipline=vocational_discipline,
-            source_collection=source_collection,
-            candidate_cap=candidate_cap,
-        )
-
     vec_rows: list[dict[str, Any]] = []
     if query_embedding:
         vec_rows = _run_pg_vector_query(
@@ -424,12 +423,26 @@ def _search_library_chunks_pg(
         title_lc = str(row.get("title") or "").lower()
         content_lc = str(row.get("content") or "")[:6000].lower()
         coverage_bonus = 0.0
+        matched_tokens = 0
         for tok in tokens:
             is_spec = tok in specific_set
             if tok in title_lc:
                 coverage_bonus += 2.5 if is_spec else 0.6
             if tok in content_lc:
                 coverage_bonus += 1.5 if is_spec else 0.3
+            if tok in title_lc or tok in content_lc:
+                matched_tokens += 1
+        coverage_ratio = matched_tokens / max(1, len(tokens))
+        coverage_bonus += coverage_ratio * 3.0
+        normalized_query = " ".join(
+            tok
+            for tok in str(query or "").lower().replace('"', " ").split()
+            if len("".join(ch for ch in tok if ch.isalnum())) >= 3
+        )
+        if normalized_query and normalized_query in title_lc:
+            coverage_bonus += 2.0
+        elif normalized_query and normalized_query in content_lc:
+            coverage_bonus += 1.0
         lexical_score = (max(0.05, rank) if row.get("_from_fts") else 0.0) + coverage_bonus
 
         vector_sim = float(row.get("vector_similarity") or 0.0)
@@ -553,6 +566,21 @@ def _search_library_chunks(
     for row in rows:
         lexical = float(row.get("lexical_score") or 0.0)
         row["relevance_score"] = 1.0 / (1.0 + max(0.0, lexical))
+        normalized_query = " ".join(_topic_query_tokens(query))
+        title_lc = str(row.get("title") or "").lower()
+        content_lc = str(row.get("content") or "").lower()
+        query_tokens = normalized_query.split()
+        matched = sum(
+            1
+            for token in query_tokens
+            if token in title_lc or token in content_lc
+        )
+        coverage = matched / max(1, len(query_tokens))
+        row["relevance_score"] += coverage * 3.0
+        if normalized_query and normalized_query in title_lc:
+            row["relevance_score"] += 2.0
+        elif normalized_query and normalized_query in content_lc:
+            row["relevance_score"] += 1.0
         if coding_focus:
             row["relevance_score"] *= _coding_source_boost(row)
         row["relevance_score"] *= field_boost_for(row.get("scientific_field"))

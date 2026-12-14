@@ -403,6 +403,28 @@
       </div>
     </div>
 
+    <div class="card" style="margin-top:12px;border-left:4px solid #b91c1c;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div>
+          <h3 style="margin:0;color:#991b1b;">Blueprint Repository Review</h3>
+          <div class="hint">Clone GitHub prototypes into the local Device blueprint library. They remain reference-only until reviewed.</div>
+        </div>
+        <form id="blueprintCloneForm" style="display:flex;gap:6px;flex-wrap:wrap;">
+          <input id="blueprintRepoUrl" type="url" required placeholder="https://github.com/owner/repository.git" style="min-width:300px;">
+          <input id="blueprintRepoName" type="text" placeholder="optional local name" style="min-width:150px;">
+          <button type="submit" style="background:#b91c1c;color:#fff;border-color:#b91c1c;font-weight:700;">Clone &amp; Review</button>
+        </form>
+      </div>
+      <form id="visionReviewForm" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid #fecaca;">
+        <label style="font-size:12px;font-weight:700;color:#991b1b;">Gemma Vision Review (Pattern 257)</label>
+        <input id="visionReviewImage" type="file" accept="image/*" required>
+        <button type="submit" style="background:#7f1d1d;color:#fff;border-color:#7f1d1d;font-weight:700;">Analyze Image</button>
+        <span class="muted">Observations only; exact dimensions and compliance remain unverified.</span>
+      </form>
+      <pre id="visionReviewResult" style="display:none;white-space:pre-wrap;max-height:260px;overflow:auto;margin:10px 0 0;padding:9px;background:#1f2937;color:#e5e7eb;border-radius:6px;font-size:11px;"></pre>
+      <div id="blueprintLibrary" style="margin-top:10px;display:grid;gap:6px;"><span class="muted">Loading blueprint library…</span></div>
+    </div>
+
     <div class="containers" id="containersGrid">
       <div class="container-card"><span class="muted">Loading discovered patterns…</span></div>
     </div>
@@ -439,6 +461,58 @@
     if (!response.ok || data.ok === false) throw new Error(data.detail || data.error || `Request failed (${response.status})`);
     return data;
   }
+
+  async function loadBlueprintLibrary() {
+    const box = $('blueprintLibrary');
+    if (!box) return;
+    try {
+      const data = await api('/api/patterns/blueprints');
+      const items = Array.isArray(data.blueprints) ? data.blueprints : [];
+      box.innerHTML = items.length ? items.map((b) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 9px;border:1px solid #fecaca;border-radius:6px;background:#fff7f7;"><b>${esc(b.name)}</b><span class="muted">${fmtInt(b.file_count)} files · ${fmtInt(b.cad_files)} CAD · ${fmtInt(b.pcb_files)} PCB · ${fmtInt(b.source_files)} source</span><span style="color:#991b1b;font-size:11px;font-weight:700;">REFERENCE ONLY</span></div>`).join('') : '<span class="muted">No local blueprint repositories yet.</span>';
+    } catch (error) {
+      box.innerHTML = `<span class="muted">Blueprint library unavailable: ${esc(error.message)}</span>`;
+    }
+  }
+
+  $('blueprintCloneForm')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      const data = await api('/api/patterns/blueprints/clone', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ repo_url: $('blueprintRepoUrl').value.trim(), name: $('blueprintRepoName').value.trim() }) });
+      showAlert(`${data.blueprint.action === 'updated' ? 'Updated' : 'Cloned'} ${data.blueprint.name}: ${data.blueprint.file_count} files indexed.`, true);
+      $('blueprintRepoUrl').value = '';
+      $('blueprintRepoName').value = '';
+      await loadBlueprintLibrary();
+    } catch (error) {
+      showAlert(error.message, false);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $('visionReviewForm')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const input = $('visionReviewImage');
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    const output = $('visionReviewResult');
+    if (!input.files?.length) return;
+    button.disabled = true;
+    output.style.display = 'block';
+    output.textContent = 'Starting on-demand Gemma vision review…';
+    try {
+      const body = new FormData();
+      body.append('image', input.files[0]);
+      const response = await fetch('/api/patterns/257/vision/review', { method: 'POST', body });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || `Vision review failed (${response.status})`);
+      output.textContent = data.response || 'Vision review returned no observations.';
+    } catch (error) {
+      output.textContent = `Vision review error: ${error.message}`;
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   function setBar(fill, label, pct, text) {
     if (fill) fill.style.width = `${Math.max(0, Math.min(100, Number(pct) || 0))}%`;
@@ -535,6 +609,9 @@
     const benefitsBlock = p.has_benefits
       ? `<div class="benefits"><div class="benefits-title">Potential benefits</div>${esc(p.benefits)}</div>`
       : `<div class="actions"><button type="button" data-role="benefits" data-id="${p.id}">Analyze benefits</button></div><div class="benefits" data-role="benefits-slot-${p.id}" hidden></div>`;
+    const cadArtifactSlot = Number(p.id) === 257
+      ? `<div data-role="cad-artifacts-${p.id}" hidden style="margin-top:8px;"></div>`
+      : '';
     return `
       <div class="meta-pills">
         <span class="meta-pill status-${esc(status)}">${esc(STATUS_LABELS[status] || status)}</span>
@@ -546,6 +623,7 @@
       ${sourcesBlock}
       ${indicatorsBlock}
       ${benefitsBlock}
+      ${cadArtifactSlot}
       <div class="report-actions">
         <a class="btn-link" href="/api/patterns/rd-paper/${encodeURIComponent(p.id)}/report" target="_blank" rel="noopener">&#128196; Open Unified R&amp;D Paper (${indDone}/${indTotal})</a>
         ${window.__IS_ARCHITECT__ ? `
@@ -667,6 +745,7 @@
     } else {
       grid.innerHTML = pageSlice.map((c, idx) => containerConcertinaCard(c, idx)).join('');
     }
+    loadCadArtifactLinks(pageSlice);
 
     if (pager) {
       pager.hidden = false;
@@ -683,6 +762,39 @@
       `;
     }
   }
+
+  async function loadCadArtifactLinks(patterns) {
+    const devicePatterns = (patterns || []).filter((p) => Number(p.id) === 257);
+    await Promise.all(devicePatterns.map(async (p) => {
+      const slot = document.querySelector(`[data-role="cad-artifacts-${p.id}"]`);
+      if (!slot) return;
+      try {
+        const data = await api(`/api/patterns/${encodeURIComponent(p.id)}/cadquery/status`);
+        if (!data.ready) return;
+        slot.hidden = false;
+        const blenderLinks = data.blender_ready ? `
+            <button type="button" onclick="openPatternBlender(${Number(p.id)})" style="display:inline-flex;align-items:center;padding:7px 11px;background:#dc2626;color:#fff;border:1px solid #991b1b;border-radius:6px;font-weight:800;cursor:pointer;">Animation / Blender</button>
+            <a href="/api/patterns/${p.id}/cadquery/download/pattern_257_exploded.blend" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;padding:7px 11px;background:#fee2e2;color:#991b1b;border:1px solid #fecaca;border-radius:6px;font-weight:700;text-decoration:none;">Download .blend</a>` : '';
+        slot.innerHTML = `
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <a href="/api/patterns/${p.id}/technical-manual.pdf" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;padding:7px 11px;background:#dc2626;color:#fff;border:1px solid #991b1b;border-radius:6px;font-weight:800;text-decoration:none;">Technical Manual</a>
+            ${blenderLinks}
+          </div>
+          <div style="margin-top:6px;font-size:11.5px;color:#991b1b;font-weight:700;">CAD and Python Code available upon Patreon Contribution</div>`;
+      } catch (_) {
+        slot.hidden = true;
+      }
+    }));
+  }
+
+  window.openPatternBlender = async function(patternId) {
+    try {
+      const data = await api(`/api/patterns/${encodeURIComponent(patternId)}/cadquery/open-blender`, { method: 'POST' });
+      showAlert(data.message || 'Blender opened.', true);
+    } catch (error) {
+      showAlert(error.message || 'Blender could not be opened.', false);
+    }
+  };
 
   $('paginationBar')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-page]');
@@ -1389,6 +1501,7 @@
 
   (async () => {
     await loadStatus();
+    await loadBlueprintLibrary();
     const busy = await loadWorkspace();
     if (busy) ensurePolling();
     await loadPriorityQueue();

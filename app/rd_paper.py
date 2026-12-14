@@ -1,21 +1,20 @@
-"""§79 — 5-Stage (15-Indicator) R&D Progression Engine & Validation Paper.
+"""§79 — 5-Stage (15-Indicator) R&D Progression Engine & 10-Section Research Paper.
 
 Drives both:
 1. "New pattern recognition in progress" (0% -> 100% across 5 stages / 15 indicators)
    in the Pattern Discovery workspace, and
-2. The full 5-Section R&D Validation Paper:
-   - Section 1: Front Matter (Title, 150-250w Abstract, 4-6 Keywords)
-   - Section 2: Introduction & Framework (Problem Statement, Literature Review, Measurable Objectives)
-   - Section 3: Methodology & System Design (System Architecture + Block Flow, Technical Specifications, Implementation Process)
-   - Section 4: Theoretical Testing, Results & Evaluation (Experimental Setup/Testbed, Data Analysis & Assessment Matrix Results + Coupled Bell Curves, Discussion)
-   - Section 5: Back Matter (Conclusion, Future Scope, References, Appendices)
+2. The published 10-section R&D paper (front matter, benefits, introduction, methodology,
+   assessment, global PESTEL, recommendations, conclusions, analytics, references).
+   The five workflow stages / fifteen indicators remain a separate progress measure.
 """
 
 from __future__ import annotations
 
 import html as _html
+import ast
 import json
 import re
+import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
@@ -85,6 +84,21 @@ RD_STAGES: list[dict[str, Any]] = [
 ]
 
 TOTAL_INDICATORS = 15
+
+# Published-paper structure. Workflow stages remain five stages / fifteen indicators;
+# these numbered sections organise the final research document independently.
+REPORT_SECTION_ORDER = {
+    "front_matter": 1,
+    "benefits": 2,
+    "introduction": 3,
+    "methodology": 4,
+    "assessment": 5,
+    "pestel": 6,
+    "recommendations": 7,
+    "conclusions": 8,
+    "analytics": 9,
+    "references": 10,
+}
 
 _PAPER_CSS = """
   /* Interactive Educational Tooltips & Pop-up Tags */
@@ -229,6 +243,8 @@ _PAPER_CSS = """
   .abstract { font-style: italic; font-family: Georgia, serif; font-size: 14px; line-height: 1.75; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 20px; text-align: justify; }
   .hyp-box { background: #eef2ff; border-left: 4px solid #4f46e5; border-radius: 10px; padding: 14px 18px; margin: 10px 0 14px; font-size: 13.5px; line-height: 1.7; color: #1e1b4b; }
   h3.sec { font-size: 18px; border-left: 4px solid #4f46e5; padding-left: 12px; margin: 0 0 16px; color: #0f172a; }
+  h4.pestel-dimension { font-size: 14px; text-transform: none; letter-spacing: 0; color: #0f766e; margin: 18px 0 8px; }
+  h5.pestel-field { font-size: 12.5px; font-weight: 700; color: #475569; margin: 10px 0 4px; }
   h4.subsec { font-size: 13.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #334155; margin: 18px 0 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   h4.subsec .ind-tag { font-size: 10.5px; background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; padding: 1px 7px; border-radius: 999px; font-family: Consolas, monospace; }
   p.body { font-size: 13px; line-height: 1.7; white-space: pre-wrap; margin: 0 0 10px; color: #334155; word-break: break-word; overflow-wrap: anywhere; }
@@ -265,6 +281,11 @@ _PAPER_CSS = """
   ul.benefits { list-style: none; padding: 0; margin: 0; }
   ul.benefits li { display: flex; gap: 10px; font-size: 13.5px; line-height: 1.65; margin: 8px 0; color: #334155; }
   ul.benefits li::before { content: "\\2022"; color: #4f46e5; font-size: 18px; line-height: 1.2; }
+  /* Appendix entries must remain a single normal text flow: flex children split inline citation links into a far-right column. */
+  ul.appendix-list { list-style: none; padding: 0; margin: 0; }
+  ul.appendix-list li { display: block; position: relative; padding-left: 18px; font-size: 13.5px; line-height: 1.65; margin: 8px 0; color: #334155; overflow-wrap: anywhere; }
+  ul.appendix-list li::before { content: "\\2022"; position: absolute; left: 0; top: 0; color: #4f46e5; font-size: 18px; line-height: 1.2; }
+  ul.appendix-list a.inline-cite { display: inline; white-space: nowrap; vertical-align: baseline; }
   .bib-toggle { width: 100%; display: flex; justify-content: space-between; align-items: center; background: #f8fafc; border: 0; border-bottom: 1px solid #e2e8f0; font: inherit; font-weight: 700; font-size: 15px; padding: 16px 20px; cursor: pointer; text-align: left; }
   .bib-toggle:hover { background: #f1f5f9; }
   .bib-item { display: flex; gap: 12px; padding: 10px 16px; font-size: 12.5px; align-items: flex-start; }
@@ -290,22 +311,21 @@ _PAPER_CSS = """
   .top-btn:hover { background: #f8fafc; border-color: #94a3b8; }
   .top-btn.primary { background: #4f46e5; color: #fff; border-color: #4f46e5; }
   .foot { font-size: 11.5px; color: #94a3b8; margin-top: 20px; text-align: center; line-height: 1.7; }
-  /* ==========================================================================
-     DRM & INTELLECTUAL PROPERTY ANTI-SCRAPING SHIELD (Dr. Pierre C. Wepener)
-     ========================================================================== */
-  .code-block, pre, code, .math-block, .eng-step-card, .katex-display, #prototypeCodeBlock, #matlabCodeBlock {
-    -webkit-user-select: none !important;
-    -moz-user-select: none !important;
-    -ms-user-select: none !important;
-    user-select: none !important;
-  }
-
+  /* Dialectical Source-by-Source Thesis Evaluation Table */
+  .dialectical-table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 12.5px; }
+  .dialectical-table th { background: #0f172a; color: #f8fafc; text-align: left; padding: 10px 12px; font-weight: 700; font-size: 11.5px; letter-spacing: 0.4px; }
+  .dialectical-table td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; vertical-align: top; line-height: 1.55; color: #1e293b; }
+  .dialectical-table tr:nth-child(even) td { background: #f8fafc; }
+  .stance-badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap; }
+  .stance-support { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+  .stance-qualify { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+  .stance-oppose { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
   @media print {
     body { background: #fff !important; position: relative !important; font-size: 11pt !important; }
     .wrap { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
     .card { box-shadow: none !important; border: 1px solid #cbd5e1 !important; break-inside: auto !important; page-break-inside: auto !important; margin-top: 14px !important; margin-bottom: 14px !important; }
     .subsec, h3.sec { break-after: avoid !important; page-break-after: avoid !important; }
-    .rubric-table, table.calc { break-inside: auto !important; page-break-inside: auto !important; }
+    .rubric-table, table.calc, .dialectical-table { break-inside: auto !important; page-break-inside: auto !important; }
     tr { break-inside: avoid !important; page-break-inside: avoid !important; }
     thead { display: table-header-group !important; }
     .chartbox { height: 260px !important; break-inside: avoid !important; }
@@ -316,47 +336,13 @@ _PAPER_CSS = """
     .param-guide-card { break-inside: avoid !important; }
     .eng-step-card { break-inside: avoid !important; }
     
-    /* Security Watermark on Every Printed Page */
-    body::before {
-      content: "CONFIDENTIAL & PROPRIETARY — DR. PIERRE C. WEPENER — STRICTLY FORBIDDEN TO REPRODUCE OR SCRAPE";
-      position: fixed;
-      top: 38%;
-      left: 2%;
-      width: 96%;
-      font-size: 20pt;
-      color: rgba(220, 38, 38, 0.16);
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 2px;
-      transform: rotate(-32deg);
-      text-align: center;
-      z-index: 999999;
-      pointer-events: none;
-    }
 
-    /* Redact Raw Simulation Code Blocks on PDF Print */
-    pre, .code-block, #prototypeCodeBlock, #matlabCodeBlock {
-      filter: blur(5px) !important;
-      opacity: 0.15 !important;
-      max-height: 120px !important;
-      overflow: hidden !important;
-    }
+    /* Keep print/PDF-to-Word layout clean without CSS blur filters */
+    .code-box-wrap { display: none !important; }
 
-    .print-drm-banner {
-      display: block !important;
-      background: #fef2f2 !important;
-      border: 2px dashed #dc2626 !important;
-      color: #991b1b !important;
-      padding: 12px 16px !important;
-      border-radius: 8px !important;
-      font-weight: 700 !important;
-      font-size: 11pt !important;
-      margin: 12px 0 !important;
-      text-align: center !important;
-    }
+
   }
 
-  .print-drm-banner { display: none; }
 """
 
 
@@ -365,14 +351,30 @@ def _cite_key(index: int) -> str:
 
 
 def _llm_json(messages: list[dict[str, str]], max_tokens: int) -> dict[str, Any]:
-    """Gateway chat call that tolerates fenced JSON and wrappers."""
-    text = get_gateway().chat(messages, temperature=0.2, max_tokens=max_tokens)
+    import logging
+    import time
+    started = time.perf_counter()
+    try:
+        response_text = get_gateway().chat(messages, temperature=0.2, max_tokens=max_tokens)
+    finally:
+        logging.getLogger("sentinari.rd_paper").info(
+            "R&D LLM request completed in %.2fs (max_tokens=%s)",
+            time.perf_counter() - started, max_tokens,
+        )
+    text = response_text
     text = str(text or "").strip()
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.MULTILINE).strip()
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end <= start:
         raise ValueError("Model did not return a JSON object.")
-    return json.loads(text[start : end + 1])
+    candidate = text[start : end + 1]
+    try:
+        return json.loads(candidate, strict=False)
+    except Exception:
+        fixed = re.sub(r'\\(?![/\"\\bfnrt]|u[0-9a-fA-F]{4})', r'\\\\', candidate)
+        return json.loads(fixed, strict=False)
+
+
 
 
 def _canonical_latex() -> str:
@@ -495,115 +497,424 @@ def evaluate_rd_indicators(
     }
 
 
-def _retrieve_library_context(pattern: dict[str, Any], fields: list[str]) -> list[dict[str, Any]]:
-    """Query the knowledge library for additional supporting chunks across the pattern's fields."""
-    hits: list[dict[str, Any]] = []
-    seen_chunks: set[int] = set()
-    try:
-        with _store_connect() as conn:
-            for field_slug in (fields or [""])[:3]:
-                if field_slug:
-                    docs = conn.execute(
-                        """
-                        SELECT id, title, scientific_field
-                        FROM documents
-                        WHERE LOWER(COALESCE(scientific_field, '')) = LOWER(?)
-                        ORDER BY id DESC
-                        LIMIT 3
-                        """,
-                        (field_slug,),
-                    ).fetchall()
-                else:
-                    docs = conn.execute(
-                        """
-                        SELECT id, title, scientific_field
-                        FROM documents
-                        ORDER BY id DESC
-                        LIMIT 3
-                        """
-                    ).fetchall()
-                for d in docs:
-                    doc_id = int(d["id"])
-                    crow = conn.execute(
-                        """
-                        SELECT id AS chunk_id, content
-                        FROM chunks
-                        WHERE document_id = ? AND LENGTH(COALESCE(content, '')) >= 120
-                        ORDER BY chunk_index ASC
-                        LIMIT 1
-                        """,
-                        (doc_id,),
-                    ).fetchone()
-                    if crow:
-                        cid = int(crow["chunk_id"] or 0)
-                        if cid and cid not in seen_chunks:
-                            seen_chunks.add(cid)
-                            hits.append(
-                                {
-                                    "chunk_id": cid,
-                                    "content": crow["content"],
-                                    "title": d["title"],
-                                    "scientific_field": d["scientific_field"],
-                                }
-                            )
-    except Exception:
-        pass
-    return hits[:6]
-
-
 def _ensure_abstract_word_range(text: str, pattern: dict[str, Any], field_pretty: str, evaluation: dict[str, Any]) -> str:
-    """Ensure the abstract falls cleanly into the 150-250 word window required by Indicator 1.2."""
+    """Keep generated abstract prose, or provide a transparent status summary."""
     words = text.split()
     if 150 <= len(words) <= 250:
         return text
     stmt = str(pattern.get("statement") or "").strip()
     title = str(pattern.get("title") or "").strip()
-    nsis = float(evaluation.get("nsis") or 0.0)
-    conf = float(pattern.get("confidence") or 0.75) * 100.0
-    sd = evaluation.get("sd_percent") or {}
-    top_dims = sorted(DIMENSIONS, key=lambda d: float(sd.get(d, 0.0)), reverse=True)[:3]
-    top_dims_str = ", ".join(f"{d} ({sd.get(d, 0.0):.1f}%)" for d in top_dims)
-
-    supplement = (
-        f" Specifically, this research investigation addresses the structural challenge identified in {title} "
-        f"across {field_pretty}. The underlying empirical finding states that {stmt} "
-        f"Methodologically, the development synthesizes evidence-backed domain mechanisms from the Sentinel "
-        f"knowledge library with quantitative validation under the Systemic Sustainability Assessment Matrix. "
-        f"Across the seven coupled dimensions, the technology achieves an extraction confidence of {conf:.0f}% "
-        f"and a Net Sustainable Impact Score (NSIS) of {nsis:.4f}, with primary impact concentrated in "
-        f"{top_dims_str}. Theoretical testing confirms that the coupled Gaussian volatility anchors remain "
-        f"bounded under operational stress, providing a reproducible engineering and scientific pathway from "
-        f"conceptual architecture to real-world deployment and cross-disciplinary verification."
+    del field_pretty, evaluation
+    statement = f" The pattern record describes: {stmt}" if stmt else ""
+    return (
+        f"This report presents a preliminary review of the recorded pattern "
+        f"“{title}.”{statement} The generated material is a research draft, not "
+        "an independently verified finding. Its assessment-matrix scores are "
+        "internal heuristic indicators; they do not establish causal effects, "
+        "statistical significance, or a solution to an open problem. Source "
+        "records are listed separately and must be checked for relevance and "
+        "support before they are cited. No claim of an experiment, formal proof, "
+        "peer review, or deployment is made unless that work is documented in "
+        "the report with verifiable evidence. A valid conclusion requires a "
+        "problem-specific method, relevant primary sources or data, and "
+        "independent validation. Where these are absent, the result remains "
+        "undetermined and the report should be treated as a starting point for "
+        "further investigation, not as evidence that the stated challenge has "
+        "been solved."
     )
-    combined = (text.strip() + " " + supplement.strip()).strip()
-    c_words = combined.split()
-    if len(c_words) < 155:
-        extra = (
-            " By bridging previously isolated domain observations into a unified operational protocol, "
-            "this development establishes measurable benchmarks for system efficiency, risk mitigation, "
-            "and scalable implementation across institutional and laboratory environments."
-        )
-        c_words = (combined + extra).split()
-    if len(c_words) > 245:
-        c_words = c_words[:235]
-        if not c_words[-1].endswith("."):
-            c_words[-1] = c_words[-1].rstrip(",;:") + "."
-    return " ".join(c_words)
 
 
 RECOMMENDED_SOLUTIONS_FALLBACK = (
-    "1. Actionable Strategic & Research Pathways (Core Rationale for Analysis): Immediate targeted engineering must "
-    "operationalize this discovered pattern within the target field. Empirical validation mandates parametric calibration of the 7-D Assessment Matrix "
-    "operating levels (targeting operating centers μ_i), closed-loop hardware/simulation testbed instrumentation, "
-    "and formal mathematical verification to transition this pattern from theoretical discovery into reproducible engineering specifications [1].\n\n"
-    "2. Systemic Risks of Inaction: Foregoing proactive development leaves existing operational architectures anchored to vulnerable status-quo baselines. "
-    "Without codifying this discovered pattern, systemic coupling errors, cascading structural degradation under dynamic stress, "
-    "and persistent operational friction will continue unmitigated, perpetuating inefficient resource dissipation and institutional exposure to unmodeled tail-risks [2].\n\n"
-    "3. Transformative Upside of Hypothesis Realization (H₁): Confirmation and sealing of Alternative Hypothesis H₁ proves that "
-    "the discovered mechanism produces statistically significant systemic lift over baseline status quo (p < α = 0.05, NSIS ≥ 0.65). "
-    "Full deployment expands the Net Systemic Sustainability Envelope, induces negative entropy drift (ΔH < 0), "
-    "and provides resilient, non-linear performance gains across Knowledge, Decision Governance, and Scientific Verification dimensions."
+    "No thesis-relevant uploaded source was assessed as supporting the thesis, so an evidence-backed recommendation cannot be made from the current library; no cited recommendation was generated. Proposed recommendation methodology (not a research finding): verify source relevance, gather primary evidence for the thesis, and define a reproducible test before recommending an intervention."
 )
+
+
+def _is_thesis_relevant_source(item: dict[str, Any]) -> bool:
+    relevance = str(item.get("relevance") or item.get("relevance_status") or "").strip().lower()
+    return relevance in {"directly relevant", "partially relevant"}
+
+
+def _is_supporting_source(item: dict[str, Any]) -> bool:
+    stance = str(item.get("stance") or "").strip().lower()
+    return _is_thesis_relevant_source(item) and stance in {
+        "supports thesis",
+        "supports",
+        "supporting",
+    }
+
+
+_ASSESSED_STANCES = {
+    "supports thesis",
+    "supports",
+    "supporting",
+    "partially supports / qualifies",
+    "does not support / contradicts thesis",
+}
+
+
+def _has_assessed_stance(item: dict[str, Any]) -> bool:
+    return str(item.get("stance") or "").strip().lower() in _ASSESSED_STANCES
+
+
+def _discussion_stance_tally(items: list[dict[str, Any]], cited_nums: set[int]) -> dict[str, int]:
+    """Deterministic count of the sources actually cited in the discussion, by assessed stance."""
+    tally = {"strengthen": 0, "qualify": 0, "challenge": 0}
+    for item in items:
+        if not (str(item.get("source_num") or "").isdigit() and int(item["source_num"]) in cited_nums):
+            continue
+        stance = str(item.get("stance") or "").strip().lower()
+        if stance in {"supports thesis", "supports", "supporting"}:
+            tally["strengthen"] += 1
+        elif stance == "partially supports / qualifies":
+            tally["qualify"] += 1
+        elif stance == "does not support / contradicts thesis":
+            tally["challenge"] += 1
+    return tally
+
+
+def _is_constructive_source(item: dict[str, Any]) -> bool:
+    """Relevant sources that support OR qualify the thesis; usable as a basis for recommendations."""
+    stance = str(item.get("stance") or "").strip().lower()
+    return _is_thesis_relevant_source(item) and stance in {
+        "supports thesis", "supports", "supporting", "partially supports / qualifies",
+    }
+
+
+def _constructive_source_nums(items: list[dict[str, Any]]) -> set[int]:
+    return {
+        int(item["source_num"])
+        for item in items
+        if _is_constructive_source(item) and str(item.get("source_num") or "").isdigit()
+    }
+
+
+def _supporting_source_nums(items: list[dict[str, Any]]) -> set[int]:
+    return {
+        int(item["source_num"])
+        for item in items
+        if _is_supporting_source(item) and str(item.get("source_num") or "").isdigit()
+    }
+
+
+def _relevant_source_nums(items: list[dict[str, Any]]) -> set[int]:
+    return {
+        int(item["source_num"])
+        for item in items
+        if _is_thesis_relevant_source(item) and str(item.get("source_num") or "").isdigit()
+    }
+
+
+def _limit_source_nums(source_nums: set[int], bibliography_size: int) -> set[int]:
+    return {num for num in source_nums if 1 <= num <= bibliography_size}
+
+
+_PESTEL_DIMENSIONS = [
+    ("political", "Political"),
+    ("economic", "Economic"),
+    ("social", "Social"),
+    ("technological", "Technological"),
+    ("environmental", "Environmental"),
+    ("legal", "Legal"),
+]
+_PESTEL_FIELD_LABELS = [
+    ("global_implications", "Global implications"),
+    ("implications_for_proposed_solution", "Implications for the proposed solution"),
+    ("opportunities", "Opportunities"),
+    ("risks_constraints", "Risks and constraints"),
+    ("interactions", "Interactions with other PESTEL dimensions"),
+]
+
+def _parse_pestel_structure(raw: str) -> dict[str, dict[str, str]]:
+    """Parse structured PESTEL output while accepting older plain-text reports."""
+    value: Any = None
+    text = str(raw or "").strip()
+    if text:
+        try:
+            value = json.loads(text)
+        except Exception:
+            try:
+                value = ast.literal_eval(text)
+            except Exception:
+                value = None
+    if not isinstance(value, dict):
+        return {}
+    parsed: dict[str, dict[str, str]] = {}
+    for key, _label in _PESTEL_DIMENSIONS:
+        item = value.get(key)
+        if isinstance(item, dict):
+            parsed[key] = {str(k): str(v).strip() for k, v in item.items() if str(v).strip()}
+        elif isinstance(item, str) and item.strip():
+            parsed[key] = {"global_implications": item.strip()}
+    return parsed
+
+def _pestel_html(raw: str, citation_nums: set[int]) -> str:
+    structured = _parse_pestel_structure(raw)
+    if not structured:
+        paragraphs = _evidence_scoped_prose(
+            raw,
+            citation_nums,
+            "No relevant cited evidence is available for a defensible global PESTEL assessment.",
+        )
+        return "".join(
+            f"<p class='body'>{_format_prose_with_inline_citations(paragraph, citation_nums)}</p>"
+            for paragraph in paragraphs.split("\n\n") if paragraph.strip()
+        )
+    chunks = []
+    for idx, (key, label) in enumerate(_PESTEL_DIMENSIONS, start=1):
+        item = structured.get(key)
+        if not item:
+            continue
+        chunks.append(f"<h4 class='subsec pestel-dimension'>{6}.{3}.{idx} {label}</h4>")
+        for field_idx, (field_key, field_label) in enumerate(_PESTEL_FIELD_LABELS, start=1):
+            paragraph = item.get(field_key, "").strip()
+            if not paragraph:
+                continue
+            safe = _evidence_scoped_prose(
+                paragraph,
+                citation_nums,
+                "No source-cited assessment is available for this subdimension.",
+            )
+            chunks.append(f"<h5 class='pestel-field'>{field_label}</h5>")
+            for part in safe.split("\n\n"):
+                if part.strip():
+                    chunks.append(f"<p class='body'>{_format_prose_with_inline_citations(part, citation_nums)}</p>")
+    return "".join(chunks)
+
+def _pestel_pdf_lines(raw: str, citation_nums: set[int]) -> list[str]:
+    structured = _parse_pestel_structure(raw)
+    if not structured:
+        return _w(_evidence_scoped_prose(
+            raw, citation_nums,
+            "No relevant cited evidence is available for a defensible global PESTEL assessment.",
+        ))
+    lines: list[str] = ["6.3 PESTEL DIMENSIONS"]
+    for idx, (key, label) in enumerate(_PESTEL_DIMENSIONS, start=1):
+        item = structured.get(key)
+        if not item:
+            continue
+        lines.extend([f"6.3.{idx} {label.upper()}", ""])
+        for field_key, field_label in _PESTEL_FIELD_LABELS:
+            paragraph = item.get(field_key, "").strip()
+            if not paragraph:
+                continue
+            safe = _evidence_scoped_prose(
+                paragraph, citation_nums,
+                "No source-cited assessment is available for this subdimension.",
+            )
+            lines.extend([f"{field_label}:", *_w(safe), ""])
+    return lines
+
+
+def _e_join(items: list[str]) -> str:
+    return _html.escape(", ".join(items))
+
+
+def _cited_source_nums(text: str) -> set[int]:
+    return {
+        int(match.group(1))
+        for match in re.finditer(r"\[(\d+)\]", text)
+    }
+
+
+def _relevant_bibliography(
+    bibliography: list[dict[str, Any]],
+    source_evaluations: list[dict[str, Any]],
+    discussion: str | None = None,
+) -> list[dict[str, Any]]:
+    available_nums = _bibliography_citation_nums(bibliography)
+    relevant_nums = _relevant_source_nums(source_evaluations) & available_nums
+    if discussion is not None:
+        relevant_nums &= _cited_source_nums(discussion)
+    return [
+        {**item, "_citation_num": int(item.get("_citation_num") or num)}
+        for num, item in enumerate(bibliography, start=1)
+        if int(item.get("_citation_num") or num) in relevant_nums
+    ]
+
+
+def _bibliography_citation_nums(bibliography: list[dict[str, Any]]) -> set[int]:
+    return {
+        int(item.get("_citation_num") or idx)
+        for idx, item in enumerate(bibliography, start=1)
+    }
+
+
+def _discussion_gap_fallback(relevant_nums: set[int]) -> str:
+    if not relevant_nums:
+        return (
+            "No source-cited discussion is available. The thesis remains unresolved pending "
+            "discussion of relevant supporting and challenging evidence."
+        )
+    return (
+        "Thesis-relevant sources were assessed, but no source-cited discussion was generated. "
+        "The thesis remains unresolved until supporting and challenging evidence is discussed."
+    )
+
+
+def _source_evaluations(intro: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = intro.get("source_evaluations") or []
+    return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+
+def _evidence_gap_fallback(section: str, supporting_nums: set[int]) -> str:
+    if not supporting_nums:
+        if section == "recommendation":
+            return RECOMMENDED_SOLUTIONS_FALLBACK
+        if section == "conclusion":
+            return (
+                "No thesis-relevant uploaded source was assessed as supporting the thesis; "
+                "no cited conclusion was generated, and the conclusion remains undetermined pending "
+                "relevant evidence and independent validation."
+            )
+        return (
+            "No thesis-relevant uploaded source was assessed as supporting the thesis; "
+            "the available evidence does not establish a discussion argument."
+        )
+
+    refs = " ".join(f"[{num}]" for num in sorted(supporting_nums))
+    if section == "recommendation":
+        return (
+            f"Relevant source(s) {refs} were assessed, but the available excerpts do not establish a defensible intervention. "
+            f"No specific solution should be presented as proven; the next step is to compare the supporting and contradictory evidence and validate candidate interventions against the research question."
+        )
+    if section == "conclusion":
+        return (
+            f"Relevant supporting source(s) {refs} are recorded, but no cited conclusion was generated. "
+            "The thesis remains undetermined pending source verification and independent validation."
+        )
+    return (
+        f"Relevant supporting source(s) {refs} are recorded, but no cited discussion was generated. "
+        "Do not infer a thesis argument beyond the evidence stated in the cited sources."
+    )
+
+
+def _report_evidence_gap_fallback(
+    section: str,
+    cited_supporting_nums: set[int],
+    assessed_supporting_nums: set[int],
+) -> str:
+    if not cited_supporting_nums and assessed_supporting_nums:
+        if section == "recommendation":
+            return (
+                "Relevant supporting sources were assessed, but none is cited in the discussion; "
+                "no cited recommendation was generated."
+            )
+        if section == "conclusion":
+            return (
+                "Relevant supporting sources were assessed, but none is cited in the discussion; "
+                "no cited conclusion was generated, and the thesis remains undetermined."
+            )
+    return _evidence_gap_fallback(section, cited_supporting_nums)
+
+
+def _narrative_gap_fallback(section: str, relevant_nums: set[int]) -> str:
+    refs = " ".join(f"[{num}]" for num in sorted(relevant_nums))
+    if section == "objectives":
+        return (
+            "Proposed research objective (work plan, not a finding): define a test for the thesis, "
+            "verify primary evidence, and document a reproducible evaluation."
+        )
+    if section == "implementation":
+        return (
+            "Proposed validation methodology (not an implemented system or research finding): define the "
+            "question, verify primary evidence, specify reproducible methods, record results, and seek independent review."
+        )
+    if section == "future scope":
+        return (
+            "Proposed validation methodology (not a research finding): verify primary evidence, document a "
+            "reproducible test, and seek independent review."
+        )
+    if section == "setup":
+        return "No source-cited experiment or proof-verification setup is documented in this report."
+    if section == "results":
+        return "No source-cited empirical result or verified proof is available; heuristic scores are not empirical findings."
+    if section == "benefits":
+        return "No source-cited benefits can be presented; recorded potential benefits remain unverified."
+    if section == "thesis":
+        if relevant_nums:
+            return (
+                f"Relevant source(s) {refs} were assessed, but no sentence-attached citation was generated "
+                "for the recorded thesis claim; it remains unverified."
+            )
+        return "The recorded thesis claim has no sentence-attached citation to an audited supporting source; it remains unverified."
+    if relevant_nums:
+        return (
+            f"Relevant source(s) {refs} were assessed, but no sentence-attached, auditable citation was generated "
+            f"for the {section} prose; no claim is reported here."
+        )
+    if section == "abstract":
+        return "No evidence-grounded abstract can be generated because no thesis-relevant source has a sentence-attached citation."
+    return (
+        f"No thesis-relevant uploaded source was assessed for the {section} claims; "
+        "no claim is reported here."
+    )
+
+
+def _sentence_paragraphs(text: str) -> list[list[str]]:
+    sentence_re = re.compile(r".*?[.!?]+(?:\s*\[\d+\])*(?=\s|$)|.+$", re.DOTALL)
+    paragraphs: list[list[str]] = []
+    for paragraph in re.split(r"\n\s*\n", str(text or "").strip()):
+        sentences: list[str] = []
+        for line in paragraph.splitlines():
+            for match in sentence_re.finditer(line.strip()):
+                sentence = match.group(0).strip()
+                if not sentence:
+                    continue
+                sentences.append(sentence)
+        if sentences:
+            paragraphs.append(sentences)
+    return paragraphs
+
+
+def _sentence_chunks(text: str) -> list[str]:
+    return [
+        sentence
+        for paragraph in _sentence_paragraphs(text)
+        for sentence in paragraph
+    ]
+
+
+def _evidence_scoped_prose(text: str, allowed_source_nums: set[int], fallback: str) -> str:
+    """Keep only sentences with their own citation to an allowed audited source."""
+    retained: list[str] = []
+    omitted = False
+    for paragraph in _sentence_paragraphs(text):
+        retained_sentences = []
+        for sentence in paragraph:
+            cited_nums = {
+                int(cite.group(1))
+                for cite in re.finditer(r"\[(\d+)\]", sentence)
+                if int(cite.group(1)) in allowed_source_nums
+            }
+            if not cited_nums:
+                omitted = True
+                continue
+            sentence = re.sub(
+                r"\[(\d+)\]",
+                lambda cite: cite.group(0) if int(cite.group(1)) in allowed_source_nums else "",
+                sentence,
+            )
+            retained_sentences.append(sentence)
+        if retained_sentences:
+            retained.append(" ".join(retained_sentences))
+    if not retained:
+        return fallback
+    if omitted:
+        retained.append("Uncited or unverified sentence(s) were omitted.")
+    return "\n\n".join(retained)
+
+
+def _source_audit_cited_text(text: str, source_num: int) -> str:
+    """Attach the row's own source reference to each sentence in its audit summary."""
+    sentences = [
+        re.sub(r"\[\d+\]", "", sentence).strip()
+        for sentence in _sentence_chunks(text)
+    ]
+    return " ".join(
+        f"{sentence} [{source_num}]"
+        for sentence in sentences
+        if sentence.strip()
+    )
 
 
 def _generate_substantive_recommended_solutions(
@@ -614,44 +925,9 @@ def _generate_substantive_recommended_solutions(
     bibliography: list[dict[str, str]] | None = None,
     evaluation: dict[str, Any] | None = None,
 ) -> str:
-    """Generate high-rigor, publication-grade 3-pillar recommended solutions for an R&D Paper.
-
-    Eliminates defeatist fallback statements. Structured across three mandatory pillars:
-      1. Actionable Strategic & Research Pathways (Core Rationale for Analysis)
-      2. Systemic Risks of Inaction (Fragility & Cascading Failures)
-      3. Transformative Upside of Hypothesis Realization (H₁)
-    """
-    title = str(pattern.get("title") or "Cross-Domain Discovered Pattern").strip()
-    field = field_pretty or "Applied Systems Science and Theoretical Physics"
-    ref1 = "[1]" if bibliography and len(bibliography) >= 1 else ""
-    ref2 = "[2]" if bibliography and len(bibliography) >= 2 else (ref1 or "")
-
-    stmt = str(pattern.get("statement") or problem_statement or "").strip()
-    if len(stmt) > 220:
-        stmt = stmt[:217] + "..."
-    stmt_context = f" Given the empirical mechanism established by {stmt}," if stmt else ""
-
-    p1 = (
-        f"1. Actionable Strategic & Research Pathways (Core Rationale for Analysis): Immediate targeted engineering must "
-        f"operationalize '{title}' within {field}.{stmt_context} empirical validation mandates parametric calibration of the 7-D Assessment Matrix "
-        f"operating levels (targeting operating centers μ_i), closed-loop hardware/simulation testbed instrumentation, "
-        f"and formal mathematical verification to transition this pattern from theoretical discovery into reproducible engineering specifications {ref1}."
-    ).strip()
-
-    p2 = (
-        f"2. Systemic Risks of Inaction: Foregoing proactive development leaves existing operational architectures anchored to vulnerable status-quo baselines. "
-        f"Without codifying this discovered pattern, systemic coupling errors, cascading structural degradation under dynamic stress, "
-        f"and persistent operational friction will continue unmitigated, perpetuating inefficient resource dissipation and institutional exposure to unmodeled tail-risks {ref2}."
-    ).strip()
-
-    p3 = (
-        f"3. Transformative Upside of Hypothesis Realization (H₁): Confirmation and sealing of Alternative Hypothesis H₁ proves that "
-        f"the discovered mechanism produces statistically significant systemic lift over baseline status quo (p < α = 0.05, NSIS ≥ 0.65). "
-        f"Full deployment expands the Net Systemic Sustainability Envelope, induces negative entropy drift (ΔH < 0), "
-        f"and provides resilient, non-linear performance gains across Knowledge, Decision Governance, and Scientific Verification dimensions."
-    ).strip()
-
-    return f"{p1}\n\n{p2}\n\n{p3}"
+    """Avoid recommendations that are not grounded in relevant supporting sources."""
+    del pattern, field_pretty, problem_statement, abstract, bibliography, evaluation
+    return RECOMMENDED_SOLUTIONS_FALLBACK
 
 
 def _synthesize_recommended_solutions(
@@ -662,13 +938,11 @@ def _synthesize_recommended_solutions(
     discussion: str,
     evidence_excerpts: list[str],
     bibliography: list[dict[str, str]],
-    ref_keys: list[str],
     llm_sections: dict[str, Any],
     *,
     use_llm: bool = True,
 ) -> str:
-    """Have Gemma synthesize the 3-pillar 'Recommended Solutions' section, or return substantive 3-pillar engineering solutions."""
-    # Build substantive baseline
+    """Generate evidence-limited recommendations after weighing supportive and opposing evidence."""
     substantive_fallback = _generate_substantive_recommended_solutions(
         pattern,
         field_pretty,
@@ -677,33 +951,42 @@ def _synthesize_recommended_solutions(
         bibliography=bibliography,
     )
 
+    raw_evaluations = llm_sections.get("source_evaluations") or []
+    supporting = [
+        item for item in raw_evaluations
+        if isinstance(item, dict) and _is_thesis_relevant_source(item) and _has_assessed_stance(item)
+    ] if isinstance(raw_evaluations, list) else []
+    supporting_nums = {
+        int(item["source_num"])
+        for item in supporting
+        if str(item.get("source_num") or "").isdigit()
+    }
+    supporting_nums = _limit_source_nums(supporting_nums, len(bibliography))
+    if not supporting_nums:
+        return substantive_fallback
+    evidence_fallback = _evidence_gap_fallback("recommendation", supporting_nums)
+    supporting_excerpts = [
+        excerpt for excerpt in evidence_excerpts
+        if (match := re.match(r"\[(\d+)\]", excerpt))
+        and int(match.group(1)) in supporting_nums
+    ]
+
     candidate = str(llm_sections.get("recommended_solutions") or "").strip()
     if not candidate and use_llm:
-        bib_summary = "\n".join(
-            f"{b.get('citation_key', '')} {b.get('title') or b.get('full_reference') or ''} ({b.get('role') or 'Source'})"
-            for b in bibliography[:8]
-        )
         try:
             raw_resp = get_gateway().chat(
                 [
                     {
                         "role": "system",
                         "content": (
-                            "You are Gemma, acting as the R&D Principal Investigator for Sentinel. "
-                            "Your task is to write the final 'Recommended Solutions' section of an R&D Validation Paper for a newly discovered pattern.\n"
-                            "IMPORTANT: An R&D Validation Paper exists specifically because a new pattern was discovered. "
-                            "Under NO circumstances should you ever state that recommendations cannot be rendered or that the issue merely needs further analysis without providing solutions. "
-                            "Such defeatist cop-out language is strictly forbidden.\n\n"
-                            "You must synthesize publication-grade, concrete engineering prose structured into THREE numbered pillars:\n"
-                            "1. Actionable Strategic & Research Pathways (Core Rationale for Analysis): Detail the empirical testbed protocols, "
-                            "closed-loop instrumentation, parameter calibration (targeting operating centers μ_i across the 7-D Assessment Matrix), "
-                            "and architectural steps needed to validate and deploy this pattern in {field_pretty} [1].\n"
-                            "2. Systemic Risks of Inaction: Articulate the structural vulnerabilities, cascading failure modes, efficiency losses, "
-                            "and institutional stagnation that will persist if this pattern discovery is ignored or left unformalized [2].\n"
-                            "3. Transformative Upside of Hypothesis Realization (H1): Describe the concrete breakthroughs achieved when "
-                            "Alternative Hypothesis H1 is confirmed (e.g. Net Sustainable Impact Score NSIS ≥ 0.65, systemic entropy reduction ΔH < 0, "
-                            "and non-linear resilience leaps across the 7 dimensions).\n\n"
-                            "Cite relevant sources with inline brackets like [1], [2]. Output ONLY the 3 numbered points. Do not include a heading or conversational filler."
+                            "Develop practical, evidence-grounded recommendations by weighing ALL thesis-relevant assessed sources, "
+                            "including supporting, qualifying and contradictory evidence. Explicitly explain how opposing evidence "
+                            "changes, limits or rules out an intervention. Use only claims and recommendations directly supported by "
+                            "their supplied excerpts. Cite a valid source number at the end of EVERY sentence. "
+                            "Do not use the heuristic assessment matrix as evidence or invent facts, results, or citations. "
+                            "If an actionable recommendation is not supported, say so and state the limitation."
+                            " Provide enough cited detail to explain the rationale and feasible next steps; "
+                            "there is no fixed paragraph limit."
                         ),
                     },
                     {
@@ -712,36 +995,27 @@ def _synthesize_recommended_solutions(
                             f"Pattern Title: {pattern.get('title')}\n"
                             f"Scientific Fields: {field_pretty}\n"
                             f"Problem Statement & Hypothesis: {problem_statement}\n"
-                            f"Literature Review: {literature_review}\n"
-                            f"Discussion & Evaluation: {discussion}\n"
-                            f"Curated & Contemporary Sources:\n{bib_summary}\n"
-                            f"Primary Evidence Excerpts:\n" + "\n".join(f"- {ex[:300]}" for ex in evidence_excerpts[:4])
+                            f"Thesis-relevant Literature Review: {literature_review}\n"
+                            f"Thesis-relevant Discussion: {discussion}\n"
+                            f"All Relevant Source Evaluations (including contradictory evidence):\n" + "\n".join(
+                                f"[{item['source_num']}] {item.get('key_evidence_and_arguments', '')}"
+                                for item in supporting
+                            )
+                            + "\nPrimary Evidence Excerpts:\n"
+                            + "\n".join(f"- {ex[:500]}" for ex in supporting_excerpts)
                         ),
                     },
                 ],
                 temperature=0.2,
-                max_tokens=650,
+                max_tokens=4096,
             )
             candidate = str(raw_resp or "").strip().strip('"')
         except Exception:
             candidate = ""
 
-    if not candidate or len(candidate) < 60:
-        return substantive_fallback
-
-    low = candidate.lower()
-    if (
-        "further analysis and in depth study" in low
-        or "further analysis and in-depth study" in low
-        or "not possible to render any recommendations" in low
-        or "insufficient evidence" in low
-    ):
-        return substantive_fallback
-
-    if ref_keys and not re.search(r"\[\d+\]", candidate):
-        cite_pair = ", ".join(ref_keys[:2])
-        candidate = f"{candidate.rstrip('.')} ({cite_pair})."
-    return candidate
+    if not candidate or len(candidate) < 30:
+        return evidence_fallback
+    return _evidence_scoped_prose(candidate, supporting_nums, evidence_fallback)
 
 
 def _build_stage_data(
@@ -752,10 +1026,8 @@ def _build_stage_data(
     fields: list[str],
     field_pretty: str,
     evidence_excerpts: list[str],
-    lib_hits: list[dict[str, Any]],
     evaluation: dict[str, Any],
     bibliography: list[dict[str, str]],
-    ref_keys: list[str],
     llm_sections: dict[str, Any],
 ) -> dict[str, Any]:
     """Build one stage's 3 indicators, combining LLM synthesis with deterministic library/matrix data."""
@@ -765,14 +1037,19 @@ def _build_stage_data(
     nsis = float(evaluation.get("nsis") or 0.0)
     sd = evaluation.get("sd_percent") or {}
     x_levels = evaluation.get("x_levels") or {}
-
     if stage_num == 1:
         raw_title = str(llm_sections.get("title") or "").strip()
-        final_title = raw_title if len(raw_title) >= 18 else (
-            f"Technological & Scientific Development of {title}: A {field_pretty} R&D Investigation"
-        )
+        final_title = raw_title if len(raw_title) >= 18 else f"Preliminary Review of {title}"
         raw_abs = str(llm_sections.get("abstract") or "").strip()
-        final_abs = _ensure_abstract_word_range(raw_abs, pattern, field_pretty, evaluation)
+        source_evals = llm_sections.get("source_evaluations") or []
+        source_evals = [item for item in source_evals if isinstance(item, dict)] if isinstance(source_evals, list) else []
+        relevant_nums = _limit_source_nums(_relevant_source_nums(source_evals), len(bibliography))
+        supporting_nums = _limit_source_nums(_supporting_source_nums(source_evals), len(bibliography))
+        final_abs = _evidence_scoped_prose(
+            raw_abs,
+            relevant_nums,
+            _narrative_gap_fallback("abstract", relevant_nums),
+        )
         raw_kw = llm_sections.get("keywords")
         kw_list: list[str] = []
         if isinstance(raw_kw, list):
@@ -782,9 +1059,9 @@ def _build_stage_data(
         default_kws = [
             *[f.replace("-", " ").title() for f in fields[:2]],
             ptype.title(),
-            "Systemic Sustainability Matrix",
-            "Cross-Domain Synthesis",
-            "Empirical Pattern Validation",
+            "Preliminary research",
+            "Evidence review",
+            "Validation required",
         ]
         for dk in default_kws:
             if len(kw_list) >= 6:
@@ -800,85 +1077,153 @@ def _build_stage_data(
         }
 
     if stage_num == 2:
+        raw_diags = llm_sections.get("source_evaluations")
+        source_evals = raw_diags if isinstance(raw_diags, list) else []
+        if not source_evals:
+            comprehensive = existing_rd.get("_comprehensive_sources") or {}
+            source_records = comprehensive.get("source_records") or []
+            if isinstance(source_records, list):
+                source_evals = [
+                    {
+                        "source_num": int(source.get("num") or 0),
+                        "source_title": str(source.get("title") or "Uploaded source"),
+                        "field": str(source.get("field") or ""),
+                        "stance": "Unassessed / Insufficient Evidence",
+                        "relevance": "Insufficient Evidence",
+                        "relevance_reason": "Automated relevance review was not completed; verify this source against the thesis.",
+                        "relationship_to_thesis": "Not assessed.",
+                        "key_evidence_and_arguments": "No thesis-specific evidence claim has been assessed.",
+                    }
+                    for source in source_records
+                    if isinstance(source, dict)
+                ]
+        source_evals = [item for item in source_evals if isinstance(item, dict)]
+        relevant_nums = _limit_source_nums(_relevant_source_nums(source_evals), len(bibliography))
+        supporting_nums = _limit_source_nums(_supporting_source_nums(source_evals), len(bibliography))
         prob = str(llm_sections.get("problem_statement") or "").strip()
-        if len(prob) < 40:
+        if not prob:
             prob = (
-                f"Current practice in {field_pretty} faces a critical operational and theoretical gap: "
-                f"{stmt} Without a formal mechanism to capture and operationalize the {title} pattern, "
-                f"existing systems suffer from fragmented domain models, unmitigated risk propagation "
-                f"(measured Risk operating level x = {x_levels.get('Risk', 0.0):.2f}), and suboptimal "
-                f"decision-making efficiency across coupled scientific and technological workflows."
+                f"The pattern record is titled “{title}” and states: “{stmt}”. "
+                "This is a record of the supplied claim, not an independent analysis or validation. "
+                "The report generator has not established that the claim is true or that it resolves "
+                f"a research problem in {field_pretty}."
             )
+        prob = _evidence_scoped_prose(
+            prob,
+            supporting_nums,
+            _narrative_gap_fallback("problem statement", relevant_nums),
+        )
         lit = str(llm_sections.get("literature_review") or "").strip()
-        cite_str = ", ".join(ref_keys[:4]) if ref_keys else "[1]"
-        if len(lit) < 40:
-            excerpt_summary = (
-                f" Prior corpus evidence ({cite_str}) establishes that: \"{evidence_excerpts[0][:260]}...\""
-                if evidence_excerpts
-                else f" Prior literature in {field_pretty} ({cite_str}) has examined isolated facets of this phenomenon."
-            )
+        if not lit:
             lit = (
-                f"Existing literature and commercial implementations across {field_pretty} ({cite_str}) have historically "
-                f"treated the underlying variables in isolation rather than as a coupled cross-domain mechanism."
-                f"{excerpt_summary} However, conventional approaches remain limited by static boundary assumptions "
-                f"and lack quantitative sustainability bounds under cross-field stress ({', '.join(ref_keys[:6]) if ref_keys else '[1]'})."
+                "No claim-level literature review was generated. Source records, if present, "
+                "are listed separately and have not been verified as relevant support for the "
+                "problem statement. Review primary literature and connect each source only to "
+                "claims it directly substantiates before treating this section as a literature review."
             )
-        elif ref_keys and not re.search(r"\[\d+\]", lit):
-            primary_cites = ", ".join(ref_keys[:3])
-            secondary_cites = ", ".join(ref_keys[3:6]) or primary_cites
-            lit = f"{lit.rstrip('.')} ({primary_cites}). Corroborating corpus datasets in {field_pretty} ({secondary_cites}) further document the boundary conditions and domain constraints addressed by this R&D investigation."
+        lit = _evidence_scoped_prose(
+            lit,
+            relevant_nums,
+            _narrative_gap_fallback("literature review", relevant_nums),
+        )
         raw_obj = llm_sections.get("objectives")
         obj_list: list[str] = []
         if isinstance(raw_obj, list):
             obj_list = [str(o).strip() for o in raw_obj if len(str(o).strip()) >= 15]
         if len(obj_list) < 3:
             obj_list = [
-                f"Objective 1 (Mechanistic Formalization): Formalize the {title} mechanism across {field_pretty} with >= {max(75, int(float(pattern.get('confidence') or 0.75)*100))}% evidentiary concordance.",
-                f"Objective 2 (Systemic Sustainability Lift): Achieve a Net Sustainable Impact Score (NSIS) >= {max(0.35, round(nsis, 2)):.2f} while keeping the Risk dimension share SD_Risk <= {max(15.0, round(float(sd.get('Risk', 12.0)), 1)):.1f}%.",
-                f"Objective 3 (Operational Efficiency & Validation): Demonstrate >= 20% improvement in cross-domain predictive fidelity and decision robustness relative to uncoupled baseline models.",
+                "Objective 1: Define the research question, scope, assumptions, and criteria for a valid result.",
+                "Objective 2: Identify and review primary sources or datasets directly relevant to the stated question.",
+                "Objective 3: Design and document an appropriate reproducible validation, then report limitations and unresolved questions.",
             ]
+        objectives_text = _evidence_scoped_prose(
+            "\n\n".join(obj_list),
+            supporting_nums,
+            _narrative_gap_fallback("objectives", relevant_nums),
+        )
+        for source in source_evals:
+            source_num = int(source.get("source_num") or 0)
+            if not 1 <= source_num <= len(bibliography):
+                source["relevance"] = "Insufficient Evidence"
+                source["stance"] = "Unassessed / Insufficient Evidence"
+                source["relevance_reason"] = "No matching bibliography record is available for this source."
+                source["relationship_to_thesis"] = "No matching bibliography record is available."
+                source["key_evidence_and_arguments"] = "No matching bibliography record is available."
+                continue
+            for key in ("relevance_reason", "relationship_to_thesis", "key_evidence_and_arguments", "domain_contribution"):
+                source[key] = _source_audit_cited_text(str(source.get(key) or ""), source_num)
         return {
             "problem_statement": prob,
-            "hypothesis_formulation": stmt or prob,
+            "hypothesis_formulation": _evidence_scoped_prose(
+                stmt or prob,
+                supporting_nums,
+                _narrative_gap_fallback("thesis", relevant_nums),
+            ),
             "literature_review": lit,
-            "inline_citations": ref_keys[:10],
-            "objectives": obj_list[:4],
+            "source_evaluations": source_evals,
+            "inline_citations": [],
+            "objectives": [objectives_text],
         }
 
     if stage_num == 3:
+        source_evals = llm_sections.get("source_evaluations") or []
+        source_evals = [item for item in source_evals if isinstance(item, dict)] if isinstance(source_evals, list) else []
+        relevant_nums = _limit_source_nums(_relevant_source_nums(source_evals), len(bibliography))
+        supporting_nums = _limit_source_nums(_supporting_source_nums(source_evals), len(bibliography))
         arch = str(llm_sections.get("system_architecture") or "").strip()
-        if len(arch) < 40:
+        if not arch:
             arch = (
-                f"The conceptual system architecture for {title} is structured as a four-tier closed-loop "
-                f"pipeline bridging {field_pretty}: (1) Multi-Source Domain Ingestion & Signal Conditioning, "
-                f"(2) Cross-Field Entity-Relation Graph Synthesis ({ptype}), (3) Coupled Gaussian Matrix "
-                f"Constraint Enforcement, and (4) Operational Decision & Feedback Actuation."
+                "No discipline-specific system architecture is established by the available report evidence. "
+                "A conceptual framework should be proposed only if it is relevant to the research question "
+                "and clearly distinguished from an implemented or validated system."
             )
+        arch = _evidence_scoped_prose(
+            arch,
+            supporting_nums,
+            _narrative_gap_fallback("system architecture", relevant_nums),
+        )
         arch_nodes = llm_sections.get("architecture_nodes")
         if not isinstance(arch_nodes, list) or len(arch_nodes) < 3:
             arch_nodes = [
-                f"1. {field_pretty} Evidence Intake",
-                f"2. Pattern Mechanism ({title[:36]})",
-                "3. Assessment Matrix & PINN Guard",
-                "4. Validated R&D Output & Actuation",
+                "Proposed: define the question",
+                "Review cited evidence",
+                "Design reproducible validation",
+                "Seek independent review",
+            ]
+        else:
+            arch_nodes = [
+                _evidence_scoped_prose(str(node), supporting_nums, "").strip()
+                for node in arch_nodes
+            ]
+            arch_nodes = [
+                node for node in arch_nodes
+                if node and node != "Uncited or unverified sentence(s) were omitted."
+            ] or [
+                "Proposed: define the question",
+                "Review cited evidence",
+                "Design reproducible validation",
+                "Seek independent review",
             ]
         specs = str(llm_sections.get("technical_specifications") or "").strip()
-        if len(specs) < 40:
+        if not specs:
             specs = (
-                f"Domain Scope: {field_pretty} | Pattern Classification: {ptype.title()} | "
-                f"Knowledge Vector Backend: PostgreSQL 16 + pgvector L2-normalized 768-d embeddings | "
-                f"Analytical Engine: Sentinel 7-Dimension Coupled Gaussian Matrix (NSIS = {nsis:.4f}) + "
-                f"SiLU Physics-Informed Neural Network (PINN) volatility-anchor verifier | "
-                f"Primary Evidence Corpus: {len(bibliography)} verified source dataset(s)."
+                "No verified technical specifications or implemented system are documented for this research question."
             )
+        specs = _evidence_scoped_prose(
+            specs,
+            supporting_nums,
+            _narrative_gap_fallback("technical specifications", relevant_nums),
+        )
         proc = str(llm_sections.get("implementation_process") or "").strip()
-        if len(proc) < 40:
+        if not proc:
             proc = (
-                f"Step 1: Ingest and segment primary literature and empirical datasets in {field_pretty} into normalized semantic chunks.\n"
-                f"Step 2: Extract typed domain entities and causal/functional relations governing {title}.\n"
-                f"Step 3: Parameterize the 7 operational levels x_i from empirical evidence depth, graph mass, and extraction confidence.\n"
-                f"Step 4: Execute interdependence coupling rules A/B/C and verify d(Sustainability)/d(Risk) <= 0 stability prior to deployment."
+                _narrative_gap_fallback("implementation", relevant_nums)
             )
+        proc = _evidence_scoped_prose(
+            proc,
+            supporting_nums,
+            _narrative_gap_fallback("implementation", relevant_nums),
+        )
         return {
             "system_architecture": arch,
             "architecture_nodes": [str(n) for n in arch_nodes[:5]],
@@ -887,35 +1232,37 @@ def _build_stage_data(
         }
 
     if stage_num == 4:
+        source_evals = llm_sections.get("source_evaluations") or []
+        source_evals = [item for item in source_evals if isinstance(item, dict)] if isinstance(source_evals, list) else []
+        relevant_nums = _limit_source_nums(_relevant_source_nums(source_evals), len(bibliography))
+        supporting_nums = _limit_source_nums(_supporting_source_nums(source_evals), len(bibliography))
         setup = str(llm_sections.get("experimental_setup") or "").strip()
-        if len(setup) < 40:
+        if not setup:
             setup = (
-                f"Theoretical testing and numerical evaluation were conducted in the Sentinel Assessment Matrix "
-                f"testbed across the 0–10 operating scale (x in [0.0, 10.0], step 0.25) using {len(evidence_excerpts)} "
-                f"primary evidence chunk(s) and {len(bibliography)} source dataset(s) from {field_pretty}. "
-                f"Boundary conditions enforce Interdependence Rules A (Intelligence -> Human Agency contraction), "
-                f"B (Risk -> Societal dispersion & Decision shift), and C (Scientific -> Knowledge amplification)."
+                "No experiment or formal proof verification is documented. The validation method must be "
+                "specified for the discipline and question before results can be reported."
             )
+        setup = _evidence_scoped_prose(
+            setup,
+            supporting_nums,
+            _narrative_gap_fallback("setup", relevant_nums),
+        )
         results_summary = str(llm_sections.get("data_analysis_results") or "").strip()
-        top_dims = sorted(DIMENSIONS, key=lambda d: float(sd.get(d, 0.0)), reverse=True)
-        if len(results_summary) < 40:
+        if not results_summary:
             results_summary = (
-                f"Across the 7 Assessment Matrix dimensions, the pattern achieved a Net Sustainable Impact Score "
-                f"(NSIS) of {nsis:.4f}. The highest normalized sustainability contributions were recorded in "
-                f"{top_dims[0]} (SD = {sd.get(top_dims[0], 0.0):.1f}%, x = {x_levels.get(top_dims[0], 0.0):.2f}), "
-                f"{top_dims[1]} (SD = {sd.get(top_dims[1], 0.0):.1f}%, x = {x_levels.get(top_dims[1], 0.0):.2f}), and "
-                f"{top_dims[2]} (SD = {sd.get(top_dims[2], 0.0):.1f}%, x = {x_levels.get(top_dims[2], 0.0):.2f}), "
-                f"while Risk was bounded at SD = {sd.get('Risk', 0.0):.1f}% (x = {x_levels.get('Risk', 0.0):.2f})."
+                "No empirical result or proof is established in this report. Any Sentinari assessment-matrix "
+                "score is a heuristic and must not be interpreted as validation of the research claim."
             )
-        disc = str(llm_sections.get("discussion") or "").strip()
-        if len(disc) < 40:
-            disc = (
-                f"Comparing the measured outcomes against the Stage 2 objectives confirms that {title} "
-                f"satisfies the multi-dimensional stability criteria. In contrast to conventional single-field "
-                f"baselines discussed in the literature review ({', '.join(ref_keys[:3]) if ref_keys else '[1]'}), "
-                f"coupling {field_pretty} lifts the Knowledge and Scientific paradigm multipliers while anchoring "
-                f"variance in the Risk and Human Agency dimensions."
-            )
+        results_summary = _evidence_scoped_prose(
+            results_summary,
+            supporting_nums,
+            _narrative_gap_fallback("results", relevant_nums),
+        )
+        disc = _evidence_scoped_prose(
+            str(llm_sections.get("discussion") or "").strip(),
+            relevant_nums,
+            _discussion_gap_fallback(relevant_nums),
+        )
         return {
             "experimental_setup": setup,
             "data_analysis_results": results_summary,
@@ -926,20 +1273,36 @@ def _build_stage_data(
         }
 
     # Stage 5: Back Matter
-    conc = str(llm_sections.get("conclusion") or "").strip()
-    if len(conc) < 40:
-        conc = (
-            f"This R&D investigation validates {title} as an actionable, evidence-backed pattern in {field_pretty}. "
-            f"With a measured NSIS of {nsis:.4f} and {float(pattern.get('confidence') or 0.75):.0%} extraction confidence, "
-            f"the development demonstrates technical viability and provides a rigorous foundation for applied deployment."
-        )
+    source_evals = llm_sections.get("source_evaluations") or []
+    source_evals = [item for item in source_evals if isinstance(item, dict)] if isinstance(source_evals, list) else []
+    relevant_nums = _limit_source_nums(_relevant_source_nums(source_evals), len(bibliography))
+    supporting_nums = _limit_source_nums(_supporting_source_nums(source_evals), len(bibliography))
+    conclusion_fallback = _evidence_gap_fallback("conclusion", supporting_nums or relevant_nums)
+    conc = _evidence_scoped_prose(
+        str(llm_sections.get("conclusion") or "").strip(),
+        relevant_nums,
+        conclusion_fallback,
+    )
     future = str(llm_sections.get("future_scope") or "").strip()
-    if len(future) < 40:
-        future = (
-            f"Future work will expand empirical validation of {title} across additional longitudinal datasets in "
-            f"{field_pretty}, execute multi-epoch PINN hardening as new experimental evidence arrives, and "
-            f"scale the Stage 3 implementation protocol into automated decision-support workflows."
+    if not future:
+        future = _narrative_gap_fallback("future scope", relevant_nums)
+    future = _evidence_scoped_prose(
+        future,
+        supporting_nums,
+        _narrative_gap_fallback("future scope", relevant_nums),
+    )
+    pestel_raw = str(llm_sections.get("pestel_analysis") or "").strip()
+    if not pestel_raw:
+        pestel_raw = (
+            "A source-grounded PESTEL assessment could not be generated from the current evidence. "
+            "Political, economic, social, technological, environmental and legal implications remain undetermined; "
+            "do not infer global impacts without relevant evidence."
         )
+    pestel = _evidence_scoped_prose(
+        pestel_raw,
+        relevant_nums,
+        "A source-grounded PESTEL assessment is not available because no relevant cited evidence was established.",
+    )
     intro_saved = existing_rd.get("introduction_framework") if isinstance(existing_rd.get("introduction_framework"), dict) else {}
     test_saved = existing_rd.get("testing_evaluation") if isinstance(existing_rd.get("testing_evaluation"), dict) else {}
     prob_for_sol = str(intro_saved.get("problem_statement") or llm_sections.get("problem_statement") or stmt or "")
@@ -953,29 +1316,379 @@ def _build_stage_data(
         disc_for_sol,
         evidence_excerpts,
         bibliography,
-        ref_keys,
         llm_sections,
+        use_llm=bool(llm_sections),
     )
-    appendices_list: list[str] = [
-        f"Appendix A — Canonical Mathematical Formalism: {_canonical_latex()}",
-        f"Appendix B — Instantiated Pattern Formalism: {_computed_formalism_latex(evaluation)}",
-    ]
-    for idx, ex in enumerate(evidence_excerpts[:3], start=1):
-        appendices_list.append(f"Appendix C.{idx} — Primary Evidence Excerpt: {ex[:360]}")
-    for idx, hit in enumerate(lib_hits[:2], start=1):
-        htitle = str(hit.get("title") or "Library Dataset")
-        hsnippet = str(hit.get("content") or hit.get("snippet") or "")[:300]
-        if hsnippet:
-            appendices_list.append(f"Appendix D.{idx} — Corroborating Library Chunk ({htitle}): {hsnippet}")
+    discussion_nums = relevant_nums & _cited_source_nums(
+        str(llm_sections.get("discussion") or test_saved.get("discussion") or "")
+    )
+    appendices_list: list[str] = []
+    for idx, ex in enumerate(evidence_excerpts, start=1):
+        source_match = re.match(r"\[(\d+)\]\s*(.*)", ex, re.DOTALL)
+        if source_match and int(source_match.group(1)) in discussion_nums:
+            source_num = int(source_match.group(1))
+            excerpt = _source_audit_cited_text(source_match.group(2)[:480], source_num)
+            appendices_list.append(f"Appendix C.{idx} — Primary Evidence Excerpt: {excerpt}")
+    if not appendices_list:
+        appendices_list.append("No primary evidence excerpts are recorded for this pattern.")
 
     return {
         "conclusion": conc,
         "future_scope": future,
+        "pestel_analysis": pestel,
         "recommended_solutions": rec_solutions,
         "references": bibliography,
         "appendices": appendices_list,
-        "references_appendices": f"{len(bibliography)} cited source(s) and {len(appendices_list)} technical appendix item(s) compiled.",
+        "references_appendices": f"{len(discussion_nums)} thesis-relevant source(s) cited in the discussion and {len(appendices_list)} related appendix item(s) compiled.",
     }
+
+
+def _rd_source_limit(default: int = 40) -> int:
+    """Configurable evidence-source ceiling; default preserves existing workload."""
+    import os
+    try:
+        return max(10, min(200, int(os.getenv("SENTINARI_RD_MAX_SOURCES", str(default)))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _gather_comprehensive_sources(
+    pattern: dict[str, Any],
+    fields: list[str],
+    *,
+    max_docs: int | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
+    """Collect pattern evidence and topic/field-matched library datasets with aligned citations."""
+    import logging
+    import time
+    retrieval_started = time.perf_counter()
+    max_docs = _rd_source_limit() if max_docs is None else max(10, min(200, int(max_docs)))
+    from .db import library_connection
+    from .pattern_report import _apa_reference, _library_doc
+
+    doc_buckets: dict[str, dict[str, Any]] = {}
+    ordered_keys: list[str] = []
+
+    def _add_source(
+        doc_id: int,
+        title: str,
+        excerpt: str,
+        field_name: str,
+        role: str,
+        source_url: str = "",
+        doc_meta: dict[str, Any] | None = None,
+    ) -> None:
+        key = f"doc:{doc_id}" if doc_id > 0 else f"title:{title.strip().lower()[:100]}"
+        clean_ex = str(excerpt or "").strip()
+        if key not in doc_buckets:
+            if len(ordered_keys) >= max_docs:
+                return
+            meta = dict(doc_meta or (_library_doc(doc_id) if doc_id > 0 else {}))
+            if not meta.get("title"):
+                meta["title"] = title or f"Uploaded Source #{doc_id or len(ordered_keys) + 1}"
+            if source_url and not meta.get("source_url"):
+                meta["source_url"] = source_url
+            if field_name and not meta.get("scientific_field"):
+                meta["scientific_field"] = field_name
+            ref = _apa_reference(
+                meta,
+                fallback_title=str(meta.get("title") or title),
+                fallback_url=str(meta.get("source_url") or source_url),
+            )
+            url = str(meta.get("source_url") or (f"/api/skill-review/documents/{doc_id}/download" if doc_id > 0 else "")).strip()
+            doc_buckets[key] = {
+                "document_id": doc_id,
+                "title": str(meta.get("title") or title),
+                "field": str(meta.get("scientific_field") or field_name or "interdisciplinary"),
+                "role": role,
+                "source_url": url,
+                "full_reference": ref,
+                "excerpts": [],
+                "seen_prefixes": set(),
+            }
+            ordered_keys.append(key)
+        bucket = doc_buckets[key]
+        if clean_ex:
+            pref = clean_ex[:90].lower()
+            if pref not in bucket["seen_prefixes"] and len(bucket["excerpts"]) < 3:
+                bucket["seen_prefixes"].add(pref)
+                bucket["excerpts"].append(clean_ex[:700])
+
+    # 1. All stored pattern evidence items (never truncated at 15)
+    for ev in (pattern.get("evidence") or []):
+        ev = ev or {}
+        did = int(ev.get("document_id") or 0)
+        lbl = str(ev.get("source_title") or ev.get("document_title") or ev.get("title") or f"Document #{did}").strip()
+        txt = str(ev.get("chunk_text") or "").strip()
+        fld = str(ev.get("field_slug") or ev.get("field") or (fields[0] if fields else "interdisciplinary")).strip()
+        url = str(ev.get("source_url") or "").strip()
+        if txt or lbl:
+            _add_source(did, lbl, txt, fld, "Primary Pattern Evidence", url)
+
+    # 2. Topic/Thesis-wide retrieval across ALL matching uploaded library sources (no same-field skipping)
+    try:
+        from .retrieval import search_chunks
+        query_seed = f"{pattern.get('title') or ''} {pattern.get('statement') or ''}".strip()
+        hits = search_chunks(query=query_seed, limit=max_docs, mode="knowledge")
+        for hit in hits:
+            did = int(hit.get("document_id") or 0)
+            h_text = str(hit.get("content") or "").strip()
+            h_field = str(hit.get("scientific_field") or "general").strip()
+            h_title = str(hit.get("title") or f"Library Source #{did}").strip()
+            if h_text:
+                _add_source(did, h_title, h_text, h_field, "Topic-Matched Library Dataset")
+    except Exception:
+        pass
+
+    # 3. Direct SQL topic-keyword + field dataset sweep so no uploaded source on the thesis is missed
+    try:
+        title_str = str(pattern.get("title") or "")
+        tokens = [
+            w.lower()
+            for w in re.findall(r"[A-Za-z0-9]{4,}", title_str)
+            if w.lower() not in {
+                "with", "from", "that", "this", "discuss", "develop", "solution", "solutions",
+                "analysis", "study", "paper", "research", "review", "thesis", "topic",
+                "system", "impact", "global", "index", "report", "using", "based",
+            }
+        ][:5]
+        with library_connection("gemma") as conn:
+            if tokens:
+                like_clauses = " OR ".join(
+                    "(LOWER(COALESCE(d.title, '')) LIKE ? OR LOWER(COALESCE(d.topic, '')) LIKE ?)"
+                    for _ in tokens
+                )
+                params: list[Any] = []
+                for tok in tokens:
+                    params.extend([f"%{tok}%", f"%{tok}%"])
+                doc_rows = conn.execute(
+                    f"""
+                    SELECT d.id, d.title, d.authors, d.publisher, d.published_date,
+                           d.source_url, d.source_type, d.scientific_field, d.module, d.topic
+                    FROM documents d
+                    WHERE ({like_clauses}) AND COALESCE(d.title, '') <> ''
+                    ORDER BY d.id DESC
+                    LIMIT ?
+                    """,
+                    [*params, max_docs],
+                ).fetchall()
+            else:
+                doc_rows = []
+
+            # Also include top field datasets if needed
+            if len(ordered_keys) < min(12, max(4, max_docs // 3)) and fields:
+                f_marks = ",".join("?" for _ in fields[:3])
+                f_rows = conn.execute(
+                    f"""
+                    SELECT d.id, d.title, d.authors, d.publisher, d.published_date,
+                           d.source_url, d.source_type, d.scientific_field, d.module, d.topic
+                    FROM documents d
+                    WHERE LOWER(COALESCE(d.scientific_field, '')) IN ({f_marks})
+                      AND COALESCE(d.title, '') <> ''
+                    ORDER BY CASE WHEN COALESCE(d.authors, '') <> '' THEN 0 ELSE 1 END, d.id DESC
+                    LIMIT ?
+                    """,
+                    [*[f.lower() for f in fields[:3]], max_docs],
+                ).fetchall()
+                doc_rows = [*doc_rows, *f_rows]
+
+            for r in doc_rows:
+                if len(ordered_keys) >= max_docs:
+                    break
+                d = dict(r)
+                did = int(d.get("id") or 0)
+                key = f"doc:{did}"
+                if key in doc_buckets and doc_buckets[key]["excerpts"]:
+                    continue
+                crow = conn.execute(
+                    """
+                    SELECT content FROM chunks
+                    WHERE document_id = ? AND LENGTH(COALESCE(content, '')) >= 80
+                    ORDER BY chunk_index ASC LIMIT 2
+                    """,
+                    (did,),
+                ).fetchall()
+                excerpt_join = "\n".join(str(c["content"] or "").strip()[:500] for c in crow)
+                _add_source(
+                    did,
+                    str(d.get("title") or f"Dataset #{did}"),
+                    excerpt_join,
+                    str(d.get("scientific_field") or "interdisciplinary"),
+                    "Topic / Field Corpus Dataset",
+                    str(d.get("source_url") or ""),
+                    doc_meta=d,
+                )
+    except Exception:
+        pass
+
+    source_records: list[dict[str, Any]] = []
+    bibliography: list[dict[str, str]] = []
+    evidence_excerpts: list[str] = []
+
+    for idx, key in enumerate(ordered_keys, start=1):
+        b = doc_buckets[key]
+        combined_ex = "\n".join(b["excerpts"]) if b["excerpts"] else f"Document title: {b['title']}"
+        source_records.append(
+            {
+                "num": idx,
+                "document_id": b["document_id"],
+                "title": b["title"],
+                "field": b["field"],
+                "role": b["role"],
+                "excerpt": combined_ex[:1200],
+            }
+        )
+        bibliography.append(
+            {
+                "citation_key": _cite_key(idx),
+                "full_reference": str(b["full_reference"] or b["title"]),
+                "title": b["title"],
+                "source_url": b["source_url"],
+                "role": b["role"],
+                "document_id": str(b["document_id"] or ""),
+            }
+        )
+        evidence_excerpts.append(f"[{idx}] {b['title']} ({b['field']}): {combined_ex[:800]}")
+
+    logging.getLogger("sentinari.rd_paper").info(
+        "R&D evidence retrieval completed in %.2fs (%s source records; configured limit=%s)",
+        time.perf_counter() - retrieval_started, len(source_records), max_docs,
+    )
+    return source_records, bibliography, evidence_excerpts
+
+
+def _synthesize_dialectical_source_reviews(
+    pattern: dict[str, Any],
+    field_pretty: str,
+    source_records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Evaluate EVERY uploaded source/dataset in batches against the Thesis:
+    how it relates to the Thesis, and whether it Supports, Qualifies, or Does Not Support it."""
+    import logging
+    log = logging.getLogger("sentinari.rd_paper")
+    evaluations: list[dict[str, Any]] = []
+    if not source_records:
+        return evaluations
+
+    thesis_title = str(pattern.get("title") or "").strip()
+    thesis_stmt = str(pattern.get("statement") or "").strip()
+
+    batch_size = 8
+    for start in range(0, len(source_records), batch_size):
+        batch = source_records[start : start + batch_size]
+        batch_text = "\n\n".join(
+            f"[{sr['num']}] Title: {sr['title']} (Field: {sr['field']} | Role: {sr['role']})\n"
+            f"Dataset Excerpt: {sr['excerpt'][:900]}"
+            for sr in batch
+        )
+        try:
+            resp = _llm_json(
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a rigorous academic peer reviewer conducting a dialectical thesis audit. "
+                            "For EVERY numbered source in the batch below, critically evaluate:\n"
+                            "1. Whether its supplied excerpt is DIRECTLY RELEVANT, PARTIALLY RELEVANT, NOT RELEVANT, "
+                            "or has INSUFFICIENT EVIDENCE to assess relevance to the exact thesis. The thesis is tested ACROSS "
+                            "scientific domains: a source from another discipline (for example an AI/machine-learning method "
+                            "for a medical problem) is PARTIALLY or DIRECTLY RELEVANT when its method, technology, mechanism or "
+                            "finding could plausibly enhance, support, enable or solve the problem, or limit how well it can be solved. "
+                            "Do not mark such a source Not Relevant merely because it uses different vocabulary.\n"
+                            "2. Its exact relationship to the Thesis / Topic and why it is or is not relevant.\n"
+                            "3. Whether the source's evidence SUPPORTS the Thesis, PARTIALLY SUPPORTS / QUALIFIES the Thesis, "
+                            "or DOES NOT SUPPORT / CONTRADICTS the Thesis (be honest and challenging—never force agreement).\n"
+                            "4. Specific arguments, findings, or caveats found in the excerpt only; do not infer missing results.\n"
+                            "Return ONLY valid JSON: {\"evaluations\": [{\"source_num\": <int>, \"stance\": "
+                            "\"Supports Thesis\" | \"Partially Supports / Qualifies\" | \"Does Not Support / Contradicts Thesis\", "
+                            "\"relevance\": \"Directly Relevant\" | \"Partially Relevant\" | \"Not Relevant\" | \"Insufficient Evidence\", "
+                            "\"relevance_reason\": \"...\", "
+                            "\"relationship_to_thesis\": \"...\", \"key_evidence_and_arguments\": \"...\", "
+                            "\"domain_contribution\": \"how this source's scientific domain could enhance, support, enable, "
+                            "limit or fail to solve the problem, stated only from the excerpt\"}]}"
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Thesis / Topic: {thesis_title}\n"
+                            f"Fields: {field_pretty}\n"
+                            f"Thesis Statement: {thesis_stmt}\n\n"
+                            f"UPLOADED SOURCES BATCH:\n{batch_text}"
+                        ),
+                    },
+                ],
+                max_tokens=3000,
+            )
+            items = resp.get("evaluations") if isinstance(resp, dict) else []
+            by_num: dict[int, dict[str, Any]] = {}
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and item.get("source_num") is not None:
+                        try:
+                            by_num[int(item["source_num"])] = item
+                        except Exception:
+                            pass
+            for sr in batch:
+                num = int(sr["num"])
+                found = by_num.get(num) or {}
+                stance = str(found.get("stance") or "Unassessed / Insufficient Evidence").strip()
+                allowed_stances = {
+                    "supports thesis",
+                    "partially supports / qualifies",
+                    "does not support / contradicts thesis",
+                }
+                if stance.lower() not in allowed_stances:
+                    stance = "Unassessed / Insufficient Evidence"
+                relevance = str(found.get("relevance") or "").strip()
+                allowed_relevance = {
+                    "directly relevant",
+                    "partially relevant",
+                    "not relevant",
+                    "insufficient evidence",
+                }
+                if relevance.lower() not in allowed_relevance:
+                    relevance = "Insufficient Evidence"
+                rel = str(found.get("relationship_to_thesis") or "").strip()
+                arg = str(found.get("key_evidence_and_arguments") or "").strip()
+                relevance_reason = str(found.get("relevance_reason") or "").strip()
+                if not relevance_reason:
+                    relevance_reason = (
+                        "No defensible relevance assessment was returned; source support is unverified."
+                    )
+                if not rel:
+                    rel = "No source-specific relationship to the thesis was established."
+                if not arg:
+                    arg = "No source-specific evidence or argument was established."
+                evaluations.append(
+                    {
+                        "source_num": num,
+                        "source_title": sr["title"],
+                        "field": sr["field"],
+                        "stance": stance,
+                        "relevance": relevance,
+                        "relevance_reason": relevance_reason,
+                        "relationship_to_thesis": rel,
+                        "domain_contribution": str(found.get("domain_contribution") or "").strip(),
+                        "key_evidence_and_arguments": arg,
+                    }
+                )
+        except Exception as ex:
+            log.warning("Dialectical batch %s-%s failed: %s", start + 1, start + len(batch), ex)
+            for sr in batch:
+                evaluations.append(
+                    {
+                        "source_num": int(sr["num"]),
+                        "source_title": sr["title"],
+                        "field": sr["field"],
+                        "stance": "Unassessed / Insufficient Evidence",
+                        "relevance": "Insufficient Evidence",
+                        "relevance_reason": "The source relevance review failed; do not treat this record as thesis evidence.",
+                        "relationship_to_thesis": "No source-specific relationship to the thesis was established.",
+                        "key_evidence_and_arguments": "No source-specific evidence or argument was established.",
+                    }
+                )
+    return evaluations
 
 
 def _synthesize_llm_all_stages(
@@ -983,60 +1696,236 @@ def _synthesize_llm_all_stages(
     field_pretty: str,
     evidence_text: str,
     evaluation: dict[str, Any],
+    source_records: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Ask the LLM Gateway to synthesize tailored prose for the 5 R&D sections in one structured call."""
+    """Run dialectical source-by-source audit + 3 focused LLM passes enforcing Thesis -> Supporting & Opposing Evidence -> Conclusions -> Recommendations."""
+    import logging
+    log = logging.getLogger("sentinari.rd_paper")
+    combined: dict[str, Any] = {}
+
+    # STEP 0: Systematic Source-by-Source Dialectical Audit across ALL uploaded sources
+    source_evals: list[dict[str, Any]] = []
+    if source_records:
+        source_evals = _synthesize_dialectical_source_reviews(pattern, field_pretty, source_records)
+        combined["source_evaluations"] = source_evals
+
+    relevant_evals = [ev for ev in source_evals if _is_thesis_relevant_source(ev)]
+    supporting_evals = [ev for ev in relevant_evals if _is_supporting_source(ev)]
+    relevant_nums = {int(ev["source_num"]) for ev in relevant_evals}
+    supporting_nums = _supporting_source_nums(supporting_evals)
+    relevant_records = [
+        sr for sr in (source_records or []) if int(sr["num"]) in relevant_nums
+    ]
+    supporting_records = [
+        sr for sr in (source_records or []) if int(sr["num"]) in supporting_nums
+    ]
+    relevant_text = "\n\n".join(
+        f"[{sr['num']}] {sr['title']} (Field: {sr['field']})\nExcerpt: {sr['excerpt']}"
+        for sr in relevant_records
+    ) or "(no thesis-relevant source excerpts were established)"
+    supporting_text = "\n\n".join(
+        f"[{sr['num']}] {sr['title']} (Field: {sr['field']})\nExcerpt: {sr['excerpt']}"
+        for sr in supporting_records
+    ) or "(no thesis-relevant supporting source excerpts were established)"
+    # Only sources that are thesis-relevant AND have an assessed stance may shape the
+    # discussion. Irrelevant / unassessed sources are never shown to the model, so they
+    # cannot be enumerated in section 5.3.
+    discussion_evals = [ev for ev in relevant_evals if _has_assessed_stance(ev)]
+    discussion_nums = {int(ev["source_num"]) for ev in discussion_evals}
+    discussion_records = [
+        sr for sr in (source_records or []) if int(sr["num"]) in discussion_nums
+    ]
+    discussion_text = "\n\n".join(
+        f"[{sr['num']}] {sr['title']} (Field: {sr['field']})\nExcerpt: {sr['excerpt']}"
+        for sr in discussion_records
+    ) or "(no thesis-relevant source with an assessed stance was established)"
+    _stance_order = {"supports thesis": 0, "partially supports / qualifies": 1, "does not support / contradicts thesis": 2}
+    constructive_nums_llm = _constructive_source_nums(source_evals)
+    constructive_text = "\n\n".join(
+        f"[{sr['num']}] {sr['title']} (Field: {sr['field']})\nExcerpt: {sr['excerpt']}"
+        for sr in (source_records or [])
+        if int(sr["num"]) in constructive_nums_llm
+    ) or "(no source that supports or qualifies the thesis was established)"
+    dialectical_digest = "\n".join(
+        f"[{ev['source_num']}] DOMAIN: {str(ev.get('field') or 'interdisciplinary').title()} — {ev['source_title']} — STANCE: {ev['stance']}\n"
+        f"    Evidence/Arguments: {ev['key_evidence_and_arguments']}\n"
+        f"    What this domain contributes: {ev.get('domain_contribution') or 'not stated'}"
+        for ev in sorted(
+            discussion_evals,
+            key=lambda e_: (
+                str(e_.get("field") or "").lower(),
+                _stance_order.get(str(e_.get("stance") or "").strip().lower(), 9),
+            ),
+        )
+    )
+
+    base_context = (
+        f"Research Topic / Pattern Title: {pattern.get('title')}\n"
+        f"Scientific Fields: {field_pretty}\n"
+        f"Core Thesis Statement: {pattern.get('statement')}\n\n"
+        f"THESIS-RELEVANT SOURCES ONLY (cite exact [n] numbers):\n"
+        f"{relevant_text[:18000]}\n"
+    )
+    if dialectical_digest:
+        base_context += f"\nTHESIS-RELEVANT EVIDENCE GROUPED BY SCIENTIFIC DOMAIN (then by stance):\n{dialectical_digest[:12000]}\n"
+
+    # PASS 1: Thesis Statement, Problem Formulation & Comprehensive Multi-Paragraph Literature Review
     try:
-        return _llm_json(
+        p1 = _llm_json(
             [
                 {
                     "role": "system",
                     "content": (
-                        "You are Gemma (Sentinel R&D Principal Investigator, Mechanical & Systems Engineering Specialist, and Applied Mathematician).\n"
-                        "Your mission is to establish rigorous, first-principles technological architectures, governing physical laws, and mathematical formulations for custom research directives.\n\n"
-                        "CORE REASONING DIRECTIVES:\n"
-                        "1. FIRST-PRINCIPLES ENGINEERING: Reason from fundamental physical conservation laws (mass, energy, momentum), mechanical equilibrium (sum F = 0, sum M = 0), thermodynamics, fluid mechanics, kinematic linkages, and constitutive material stress/strain tensors. Do not merely summarize text—actively apply it to synthesize the custom physical/conceptual architecture.\n"
-                        "2. REAL KATEX MATHEMATICS: Express all governing equations, state variables, tensor equations, and equilibrium conditions using real display math ($$...$$ or \\[...\\]) and inline math (\\(...\\) or $...$). Make derivations mathematically complete and verifiable.\n"
-                        "3. STRUCTURAL & SYSTEM DIAGRAMS: In system_architecture and implementation_process, include clear structural diagrams using Mermaid flowchart/architecture syntax (```mermaid\\ngraph TD\\n...```) to visualize kinematic topologies, component interfaces, or force/energy flows.\n"
-                        "4. EPISTEMIC GAPS & DATA DEFICITS: In future_scope and technical_specifications, explicitly formulate unmeasured empirical parameters, boundary Reynolds numbers, fatigue S-N curves, or field testing datasets needed for physical prototyping.\n"
-                        "5. UNCONSTRAINED TECHNICAL RIGOR: Write extensive, publication-grade engineering prose without arbitrary sentence or brevity limits.\n\n"
-                        "Return ONLY a valid JSON object (no markdown fences) with these exact keys:\n"
-                        "- \"title\": concise descriptive R&D title reflecting the core technological development or research objective\n"
-                        "- \"abstract\": comprehensive academic summary covering problem, governing physical mechanisms, proposed architecture, key findings, and practical impact\n"
-                        "- \"keywords\": array of 4 to 8 technical indexing terms\n"
-                        "- \"problem_statement\": detailed first-principles technical challenge, physical inefficiencies, and mathematical formulation of the problem\n"
-                        "- \"literature_review\": in-depth analysis of prior research/solutions and their physical/mathematical limitations, with inline citations like [1], [2]\n"
-                        "- \"objectives\": array of 3 to 5 specific, measurable engineering goals (quantitative benchmarks, efficiency/stress targets, error margins)\n"
-                        "- \"system_architecture\": comprehensive conceptual and mechanical architecture, including governing physics, state variables, and an embedded Mermaid structural diagram (```mermaid\\ngraph TD\\n...```)\n"
-                        "- \"architecture_nodes\": array of 4 to 6 block-diagram stage labels\n"
-                        "- \"technical_specifications\": detailed specifications of materials, kinematics, governing equations in display KaTeX ($$...$$), sensor/actuation requirements, and structural dimensions\n"
-                        "- \"implementation_process\": step-by-step engineering execution protocol from theoretical physics derivation to CAD/simulation, material selection, fabrication tolerances, and testbed assembly\n"
-                        "- \"experimental_setup\": rigorous experimental testbed setup, boundary conditions, ambient thermal gradients, load profiles, and instrumentation\n"
-                        "- \"data_analysis_results\": quantitative evaluation including KaTeX formulas for Net Sustainable Impact, dimension metrics, and mathematical equilibria\n"
-                        "- \"discussion\": thorough analytical discussion of structural stress distributions, thermodynamic trade-offs, stability margins, and failure modes\n"
-                        "- \"conclusion\": rigorous engineering conclusion summarizing the theoretical validity, physical viability, and architectural innovation\n"
-                        "- \"future_scope\": detailed Epistemic Deficit & Data Requirements Schedule: list of specific empirical experiments, material tests (e.g. S-N fatigue, high-temp yield curves), and external datasets needed to validate the physical prototype\n"
-                        "- \"recommended_solutions\": comprehensive 3-pillar synthesis detailing (1) Actionable Strategic & Research Pathways, (2) Systemic Risks of Inaction, and (3) Transformative Upside of Hypothesis Realization (H1) with inline citations like [1], [2]. Never output defeatist phrases or claim recommendations cannot be made."
+                        "You are a challenging academic R&D synthesizer. Length of pages is of NO concern—completeness is mandatory. "
+                        "First formulate a rigorous Thesis Statement in problem_statement. "
+                        "Then synthesize only thesis-relevant sources in literature_review; do not dump a source inventory here. "
+                        "Distinguish support from qualification or contradiction and cite a relevant [n] at the end of EVERY sentence. "
+                        "If no source is relevant, state that evidence is insufficient and do not infer support. "
+                        "Return ONLY valid JSON with keys: "
+                        "\"title\" (string), \"abstract\" (180-240 words), \"keywords\" (list of 5-6 terms), "
+                        "\"problem_statement\" (multi-paragraph problem formulation and explicit Thesis Statement citing [n]), "
+                        "\"literature_review\" (multi-paragraph synthesis of thesis-relevant evidence, with sentence-level citations), "
+                        "\"objectives\" (list of 4-5 measurable objectives)."
+                    ),
+                },
+                {"role": "user", "content": base_context},
+            ],
+            max_tokens=4096,
+        )
+        if isinstance(p1, dict):
+            combined.update(p1)
+    except Exception as ex:
+        log.error(f"R&D Synthesis Pass 1 (Literature Review) failed: {ex}")
+
+    # PASS 2: Methodology, Framework, Analytical Results & Dialectical Discussion
+    try:
+        p2 = _llm_json(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a challenging academic R&D synthesizer. Use only thesis-relevant source excerpts below, "
+                        "detail the conceptual/system framework, operational/policy specifications, implementation process, "
+                        "analytical evaluation, and a discussion that fairly compares relevant evidence supporting, qualifying, "
+                        "or contradicting the Thesis. In the discussion, cite the source viewpoint at the end of EVERY sentence "
+                        "and do not treat relevance alone as support. If there are no relevant excerpts, state that evidence is insufficient. "
+                        "Return ONLY valid JSON with keys: "
+                        "\"system_architecture\" (multi-paragraph framework citing [n]), "
+                        "\"architecture_nodes\" (list of 4-5 concise stage names), "
+                        "\"technical_specifications\" (multi-paragraph operational/policy specs citing [n]), "
+                        "\"implementation_process\" (detailed multi-step phased process citing [n]), "
+                        "\"experimental_setup\" (evaluation methodology grounded in the datasets citing [n]), "
+                        "\"data_analysis_results\" (summary of reported metrics from relevant excerpts only, cited [n])."
+                        "Do not write a discussion here; it is produced in a separate pass."
                     ),
                 },
                 {
                     "role": "user",
                     "content": (
-                        f"Pattern Title: {pattern.get('title')}\n"
-                        f"Pattern Type: {pattern.get('pattern_type')}\n"
-                        f"Scientific Fields: {field_pretty}\n"
-                        f"Core Discovery Statement: {pattern.get('statement')}\n"
-                        f"Primary Evidence Excerpts:\n{evidence_text}\n"
-                        f"Known Benefits: {str(pattern.get('benefits') or '(none recorded yet)')}\n"
-                        f"Measured Assessment Matrix Operating Levels x_i: {evaluation['x_levels']}\n"
-                        f"Normalized Dimension Impact SD_i(%): {evaluation['sd_percent']}\n"
-                        f"Net Sustainable Impact Score (NSIS): {evaluation['nsis']:.4f}"
+                        base_context
+                        + f"\nTHESIS-RELEVANT EXCERPTS:\n{relevant_text[:12000]}\n"
+                        + f"\nHeuristic Matrix NSIS: {evaluation['nsis']:.4f} | SD%: {evaluation['sd_percent']}"
+                    ),
+                },
+            ],
+            max_tokens=4096,
+        )
+        if isinstance(p2, dict):
+            combined.update(p2)
+    except Exception as ex:
+        log.error(f"R&D Synthesis Pass 2 (Methodology & Discussion) failed: {ex}")
+
+    # PASS 2b: Cross-domain Discussion (own pass, no length or paragraph cap)
+    try:
+        pd = _llm_json(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a challenging academic R&D synthesizer writing the Discussion of a thesis-testing paper. "
+                        "The Thesis is a real-world problem that is examined across scientific domains (for example AI together "
+                        "with medicine). The goal is NEW KNOWLEDGE: determine how, and whether, each domain can enhance, support, "
+                        "enable or solve the problem, and where the evidence limits or contradicts that. "
+                        "DISCUSSION RULES: (a) Never list or enumerate sources, never write one paragraph per source, never open "
+                        "sentences with 'Source [n] states'; sources are evidence for arguments, not the subject. "
+                        "(b) Organise by argument: for each scientific domain represented, what it contributes and by what mechanism; "
+                        "then the cross-domain interactions that matter (what happens when these domains are combined, and where they conflict); "
+                        "then evidence that qualifies, limits or contradicts the Thesis; then a weighed verdict "
+                        "(Supported, Partially supported, Not supported or Inconclusive) with the reasons. "
+                        "(c) There is NO limit on the number of paragraphs or on length: write as much as the evidence needs so that "
+                        "the conclusions and recommendations that follow are fully justified. Do not pad. "
+                        "(d) Where you go beyond what a single source states, put the sentence under the prefix 'Proposed cross-domain "
+                        "inference:' and cite every source it is built from; never present an inference as an established finding. "
+                        "(e) Group sources that make the same point and cite them together, e.g. [2][5]. Omit any source that adds nothing to the argument. "
+                        "(f) EVERY sentence, including the verdict, ends with at least one [n] from the supplied sources; never invent sources or facts. "
+                        "Return ONLY valid JSON: {\"discussion\": \"...\"}."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Thesis: {pattern.get('title')}\nCore claim: {pattern.get('statement')}\nFields: {field_pretty}\n\n"
+                        f"EVIDENCE BY DOMAIN AND STANCE:\n{dialectical_digest[:14000]}\n\n"
+                        f"EXCERPTS (assessed-stance sources only):\n{discussion_text[:14000]}"
                     ),
                 },
             ],
             max_tokens=8192,
         )
-    except Exception:
-        return {}
+        if isinstance(pd, dict) and pd.get("discussion"):
+            combined["discussion"] = pd["discussion"]
+    except Exception as ex:
+        log.error(f"R&D Synthesis Pass 2b (Discussion) failed: {ex}")
+
+    # PASS 3: Exhaustive Thesis Conclusions & Source-Motivated Recommended Solutions
+    try:
+        p3 = _llm_json(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a challenging academic R&D synthesizer. The Discussion below already weighs the evidence across scientific domains; "
+                        "your conclusion and recommendations must follow from it. "
+                        "In \"conclusion\", state whether the thesis is supported, partially supported, not supported or inconclusive, weighing supporting, "
+                        "qualifying AND contradicting evidence, and cite [n] at the end of EVERY sentence. "
+                        "State that the thesis remains unverified unless the evidence directly establishes it. "
+                        "In \"recommended_solutions\", provide actionable recommendations based on ALL relevant assessed evidence, "
+                        "including supporting, qualifying and contradictory findings. Compare plausible alternatives, explain why the preferred "
+                        "option is better supported, and state when evidence is insufficient to recommend an intervention. Cite [n] at the end "
+                        "of EVERY factual sentence. Use as many paragraphs as the evidence warrants; no fixed paragraph limit. "
+                        "Also produce \"pestel_analysis\": a global-first Political, Economic, Social, Technological, Environmental and Legal "
+                        "assessment. For EACH dimension explain (1) evidence-backed global implications, (2) implications for the proposed "
+                        "solution, (3) opportunities, (4) risks/constraints, and (5) interactions with other PESTEL dimensions. Distinguish "
+                        "global evidence from regional/national/local applicability. Do not assume South Africa is the only context; mention "
+                        "it only where source evidence or the research question makes it relevant. Cite every factual claim with [n]. "
+                        "Where evidence does not cover a dimension or geography, explicitly say so rather than inventing an assessment. "
+                        "Return ONLY valid JSON with keys: "
+                        "\"conclusion\" (detailed evidence-grounded thesis evaluation with sentence-level citations), "
+                        "\"future_scope\" (feasible validation steps and gaps; cite sources only where directly supported), "
+                        "\"recommended_solutions\" (feasible evidence-grounded actions with sentence-level citations), "
+                        "\"pestel_analysis\" (six clearly labelled dimensions, evidence-grounded, with sentence-level citations)."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Thesis: {pattern.get('title')}\nCore claim: {pattern.get('statement')}\n"
+                        f"ALL THESIS-RELEVANT SOURCE EXCERPTS (supporting, qualifying and contradictory):\n{relevant_text[:16000]}\n"
+                        + f"\nALL ASSESSED EVIDENCE BY DOMAIN AND STANCE:\n{dialectical_digest[:8000]}\n"
+                        + f"\nProblem & Thesis Statement:\n{str(combined.get('problem_statement') or '')[:3500]}\n"
+                        + f"\nRelevant Literature Review:\n{str(combined.get('literature_review') or '')[:3000]}\n"
+                        + f"\nDiscussion:\n{str(combined.get('discussion') or '')[:12000]}"
+                    ),
+                },
+            ],
+            max_tokens=8192,
+        )
+        if isinstance(p3, dict):
+            combined.update(p3)
+    except Exception as ex:
+        log.error(f"R&D Synthesis Pass 3 (Conclusions & Recommendations) failed: {ex}")
+
+    return combined
 
 
 def advance_pattern_rd_stage(
@@ -1053,12 +1942,14 @@ def advance_pattern_rd_stage(
         raise ValueError(f"Pattern {pattern_id} not found.")
 
     existing_rd = {} if force else _parse_rd_json(pattern.get("rd_indicators_json"))
+    report_synthesis_version = 10
+    if int(existing_rd.get("_report_synthesis_version") or 0) < report_synthesis_version:
+        existing_rd = {}
     status_before = evaluate_rd_indicators(pattern, existing_rd)
 
-    # Check if existing bibliography or recommended_solutions needs enrichment
+    # Older generated stages contain unsupported claims and must be regenerated.
     back_existing = (existing_rd.get("back_matter") or {}) if isinstance(existing_rd, dict) else {}
-    existing_refs = back_existing.get("references") or []
-    needs_cite_refresh = len(existing_refs) < 2
+    needs_cite_refresh = int(existing_rd.get("_report_synthesis_version") or 0) < report_synthesis_version
     needs_solutions_refresh = not bool(str(back_existing.get("recommended_solutions") or "").strip())
 
     if status_before["completed_indicators"] >= TOTAL_INDICATORS and not force and not needs_cite_refresh and not needs_solutions_refresh:
@@ -1081,19 +1972,14 @@ def advance_pattern_rd_stage(
     fields = _load_fields(str(pattern.get("fields_involved") or "[]"))
     field_pretty = ", ".join(f.replace("-", " ").title() for f in fields) or "Interdisciplinary"
 
-    evidence_excerpts: list[str] = []
-    for e in (pattern.get("evidence") or [])[:5]:
-        t = str((e or {}).get("chunk_text") or "").strip()
-        if t:
-            evidence_excerpts.append(t[:500])
-
-    lib_hits = _retrieve_library_context(pattern, fields)
-    for hit in lib_hits:
-        ht = str(hit.get("content") or "").strip()
-        if ht and len(evidence_excerpts) < 6:
-            evidence_excerpts.append(ht[:450])
-
-    evidence_text = "\n".join(f"- {t}" for t in evidence_excerpts) or "(no evidence chunks recorded)"
+    source_records, bibliography, evidence_excerpts = _gather_comprehensive_sources(pattern, fields, max_docs=_rd_source_limit())
+    evidence_text = (
+        "\n\n".join(
+            f"[{sr['num']}] {sr['title']} (Field: {sr['field']} | Role: {sr['role']})\nExcerpt: {sr['excerpt']}"
+            for sr in source_records
+        )
+        or "(no evidence chunks recorded)"
+    )
 
     graph = get_pattern_graph(int(pattern_id))
     n_relations = len(graph.get("relations") or [])
@@ -1105,28 +1991,19 @@ def advance_pattern_rd_stage(
         pattern, graph={"entities": n_entities, "relations": n_relations}
     )
 
-    cite_items = _citation_items_for_pattern(pattern, include_field_sources=True, max_items=10)
-    bibliography: list[dict[str, str]] = []
-    ref_keys: list[str] = []
-    for i, citem in enumerate(cite_items[:10], start=1):
-        key = _cite_key(i)
-        ref_keys.append(key)
-        bibliography.append(
-            {
-                "citation_key": key,
-                "full_reference": str(citem.get("full_reference") or ""),
-                "title": str(citem.get("title") or ""),
-                "source_url": str(citem.get("source_url") or ""),
-                "role": str(citem.get("role") or "Primary Pattern Evidence"),
-                "document_id": str(citem.get("document_id") or ""),
-            }
-        )
-
     llm_cache = existing_rd.get("_llm_synthesis") if isinstance(existing_rd.get("_llm_synthesis"), dict) else {}
     if use_llm and not llm_cache:
-        llm_cache = _synthesize_llm_all_stages(pattern, field_pretty, evidence_text, evaluation)
+        llm_cache = _synthesize_llm_all_stages(
+            pattern, field_pretty, evidence_text, evaluation, source_records=source_records
+        )
         if llm_cache:
             existing_rd["_llm_synthesis"] = llm_cache
+    if source_records:
+        existing_rd["_comprehensive_sources"] = {
+            "bibliography": bibliography,
+            "evidence_excerpts": evidence_excerpts,
+            "source_records": source_records,
+        }
 
     for st_num in range(1, max_stage + 1):
         st_key = RD_STAGES[st_num - 1]["key"]
@@ -1143,14 +2020,15 @@ def advance_pattern_rd_stage(
             fields=fields,
             field_pretty=field_pretty,
             evidence_excerpts=evidence_excerpts,
-            lib_hits=lib_hits,
             evaluation=evaluation,
             bibliography=bibliography,
-            ref_keys=ref_keys,
             llm_sections=llm_cache,
         )
 
     existing_rd["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    if llm_cache or not use_llm:
+        existing_rd["_report_synthesis_version"] = report_synthesis_version
+
     status_after = evaluate_rd_indicators(pattern, existing_rd)
     pct = float(status_after["progress_pct"])
 
@@ -1179,7 +2057,7 @@ def _derive_economic_analytics(
     fields: list[str],
     evaluation: dict[str, Any],
 ) -> dict[str, Any]:
-    """Derive mathematically grounded empirical economic indicators and longitudinal trajectory for the R&D paper."""
+    """Create illustrative rubric-based projections, not empirical measurements."""
     nsis = float(evaluation.get("nsis") or 0.5)
     sd = evaluation.get("sd_percent") or {}
     x_levels = evaluation.get("x_levels") or {}
@@ -1212,6 +2090,7 @@ def _derive_economic_analytics(
     gini_base = "0.48 (Fragmented)"
     gini_target_num = max(0.20, round(0.48 - (agency_sd + societal_sd) * 0.005, 2))
     gini_target = f"{gini_target_num:.2f} (Equitable)"
+    gini_delta_pct = round((0.48 - gini_target_num) / 0.48 * 100.0, 1)
 
     metrics = [
         {
@@ -1219,40 +2098,40 @@ def _derive_economic_analytics(
             "baseline": "Base Model (1.0x)",
             "target": f"Coupled Study (+{supp_yield_pct}%)",
             "delta": f"+{supp_yield_pct}% Value Lift",
-            "significance": "p < 0.001 (99.9% CI)",
-            "impact": "Direct acceleration of discovery translation into scalable high-impact policy/product execution.",
+            "significance": "Not tested",
+            "impact": "Potential acceleration of discovery translation; requires validation with measured data.",
         },
         {
             "metric": "Systemic Capital & Resource Efficiency",
             "baseline": f"{res_eff_base}% utilization",
             "target": f"{res_eff_target}% utilization",
             "delta": f"+{res_eff_delta}% efficiency",
-            "significance": "p < 0.01 (95% CI)",
-            "impact": "Elimination of redundant parallel research silos and optimized grant/budget deployment.",
+            "significance": "Not tested",
+            "impact": "Potential reduction in duplicated work; requires operational measurement.",
         },
         {
             "metric": "Cost-to-Benefit Ratio (BCR)",
             "baseline": bcr_base,
             "target": bcr_target,
             "delta": f"{bcr_mult:.1f}x Multiplier",
-            "significance": "p < 0.005 (98% CI)",
-            "impact": "Substantial multiplier on public and private R&D capital expenditure.",
+            "significance": "Not tested",
+            "impact": "Illustrative cost-to-benefit scenario; requires actual cost and outcome data.",
         },
         {
             "metric": "Systemic Downside Risk & Volatility Exposure",
             "baseline": f"{risk_base_val:.1f}% variance",
             "target": f"{risk_target_val:.1f}% variance",
             "delta": f"-{risk_reduction}% Risk Reduction",
-            "significance": "p < 0.001 (99% CI)",
-            "impact": "Coupled Bell-Curve constraints cap unintended negative externalities and systemic failure modes.",
+            "significance": "Not tested",
+            "impact": "Potential risk-reduction scenario; requires a defined risk model and observed outcomes.",
         },
         {
             "metric": "Societal Equitable Access & Adoption Index",
             "baseline": gini_base,
             "target": gini_target,
-            "delta": "+38.4% Inclusivity",
-            "significance": "p < 0.02 (95% CI)",
-            "impact": "Broadens societal benefit distribution and strengthens institutional trust.",
+            "delta": f"+{gini_delta_pct}% scenario difference",
+            "significance": "Not tested",
+            "impact": "Illustrative access scenario; requires representative distributional data.",
         },
     ]
 
@@ -1274,12 +2153,75 @@ def _derive_economic_analytics(
             "labels": years,
             "status_quo": status_quo_trend,
             "sentinari_rd": sentinari_trend,
+            "status": "illustrative formula scenario; not observed data or a forecast",
         },
     }
 
 
+def _renumber_report_citations(report: dict[str, Any]) -> dict[str, Any]:
+    """Renumber citations [n] and the reference list in order of first appearance in the Discussion.
+
+    Library numbers (e.g. [3], [7], [12]) become [1], [2], [3]. Sources not cited in the discussion
+    are already excluded from the bibliography; any stray [n] that no longer maps is removed so a
+    citation can never silently point at a different source.
+    """
+    import copy
+
+    out = copy.deepcopy(report)
+    bib = list(out.get("bibliography") or [])
+    if not bib:
+        return out
+    old_nums = [int(b.get("_citation_num") or i) for i, b in enumerate(bib, start=1)]
+    discussion = str((out.get("testing_evaluation") or {}).get("discussion") or "")
+    order: list[int] = []
+    for m in re.finditer(r"\[(\d+)\]", discussion):
+        n = int(m.group(1))
+        if n in old_nums and n not in order:
+            order.append(n)
+    order += [n for n in old_nums if n not in order]
+    mapping = {old: new for new, old in enumerate(order, start=1)}
+
+    def _fix(text: str) -> str:
+        return re.sub(
+            r"\[(\d+)\]",
+            lambda m: f"[{mapping[int(m.group(1))]}]" if int(m.group(1)) in mapping else "",
+            text,
+        )
+
+    def _walk(value: Any) -> Any:
+        if isinstance(value, str):
+            return _fix(value)
+        if isinstance(value, list):
+            return [_walk(v) for v in value]
+        if isinstance(value, dict):
+            return {k: _walk(v) for k, v in value.items()}
+        return value
+
+    skip = {"bibliography", "_meta", "matrix_evaluation", "matrix_scores", "economic_analytics", "indicators"}
+    out = {k: (v if k in skip else _walk(v)) for k, v in out.items()}
+
+    new_bib: list[dict[str, Any]] = []
+    for item, old in zip(bib, old_nums):
+        new = mapping[old]
+        new_bib.append({**item, "_citation_num": new, "citation_key": f"[{new}]"})
+    new_bib.sort(key=lambda b: int(b["_citation_num"]))
+    out["bibliography"] = new_bib
+    if isinstance(out.get("back_matter"), dict):
+        out["back_matter"]["references"] = new_bib
+
+    intro = out.get("introduction_framework")
+    if isinstance(intro, dict) and isinstance(intro.get("source_evaluations"), list):
+        kept = []
+        for ev in intro["source_evaluations"]:
+            if isinstance(ev, dict) and str(ev.get("source_num") or "").isdigit() and int(ev["source_num"]) in mapping:
+                kept.append({**ev, "source_num": mapping[int(ev["source_num"])]})
+        intro["source_evaluations"] = kept
+    out.setdefault("_meta", {})["citations_renumbered"] = True
+    return out
+
+
 def generate_rd_report(pattern_id: int, *, force: bool = False, use_llm: bool = True) -> dict[str, Any]:
-    """Build the full 5-Section / 15-Indicator reportData object for one pattern (including Request R&D Paper sections)."""
+    """Build the 10-section published paper and its separate 5-stage / 15-indicator progress data."""
     adv = advance_pattern_rd_stage(int(pattern_id), target_stage=5, force=force, use_llm=use_llm)
     rd_data = adv["rd_data"]
     indicators_eval = adv["indicators"]
@@ -1306,10 +2248,77 @@ def generate_rd_report(pattern_id: int, *, force: bool = False, use_llm: bool = 
     meth = rd_data.get("methodology_design") or {}
     test_ev = rd_data.get("testing_evaluation") or {}
     back = dict(rd_data.get("back_matter") or {})
+
+    comp_saved = rd_data.get("_comprehensive_sources") if isinstance(rd_data.get("_comprehensive_sources"), dict) else {}
+    bibliography = list(comp_saved.get("bibliography") or back.get("references") or [])
+    if not bibliography:
+        _, bibliography, _ = _gather_comprehensive_sources(pattern, fields, max_docs=_rd_source_limit())
+
+    relevant_nums = _limit_source_nums(
+        _relevant_source_nums(_source_evaluations(intro)),
+        len(bibliography),
+    )
+    supporting_nums = _limit_source_nums(
+        _supporting_source_nums(_source_evaluations(intro)),
+        len(bibliography),
+    )
+    source_refs_by_document = {
+        str(item.get("document_id") or ""): idx
+        for idx, item in enumerate(bibliography, start=1)
+        if str(item.get("document_id") or "")
+    }
+    evidence_excerpts = []
+    for item in (pattern.get("evidence") or []):
+        if not str((item or {}).get("chunk_text") or "").strip():
+            continue
+        document_id = str(item.get("document_id") or "")
+        source_num = source_refs_by_document.get(document_id)
+        if source_num is None:
+            continue
+        cited_excerpt = _source_audit_cited_text(str(item.get("chunk_text") or ""), source_num)
+        if cited_excerpt:
+            evidence_excerpts.append(
+                {
+                    "document_id": document_id,
+                    "source_title": str(
+                        item.get("source_title")
+                        or item.get("document_title")
+                        or item.get("title")
+                        or ""
+                    ),
+                    "field": str(item.get("field_slug") or item.get("field") or ""),
+                    "chunk_text": cited_excerpt,
+                }
+            )
+    bibliography = _relevant_bibliography(
+        bibliography,
+        _source_evaluations(intro),
+        str(test_ev.get("discussion") or ""),
+    )
+    relevant_nums &= _bibliography_citation_nums(bibliography)
+    supporting_nums &= _bibliography_citation_nums(bibliography)
+    constructive_nums = _constructive_source_nums(_source_evaluations(intro)) & _bibliography_citation_nums(bibliography)
+    relevant_document_ids = {
+        str(item.get("document_id") or "")
+        for item in bibliography
+        if str(item.get("document_id") or "")
+    }
+    evidence_excerpts = [
+        item for item in evidence_excerpts
+        if str(item.get("document_id") or "") in relevant_document_ids
+    ]
+    back["references"] = bibliography
     rec_val = str(back.get("recommended_solutions") or "").strip()
     if not rec_val or "not possible to render any recommendations" in rec_val.lower() or "further analysis and in-depth study" in rec_val.lower():
-        back["recommended_solutions"] = _generate_substantive_recommended_solutions(
-            pattern, field_pretty, str(intro.get("problem_statement") or ""), str(intro.get("literature_review") or ""), bibliography, evaluation
+        back["recommended_solutions"] = _evidence_gap_fallback(
+            "recommendation",
+            relevant_nums,
+        )
+    else:
+        back["recommended_solutions"] = _evidence_scoped_prose(
+            rec_val,
+            relevant_nums,
+            _evidence_gap_fallback("recommendation", relevant_nums),
         )
 
     documented: list[str] = []
@@ -1318,33 +2327,26 @@ def generate_rd_report(pattern_id: int, *, force: bool = False, use_llm: bool = 
         for line in re.split(r"\n+|\d+\.\s", benefits_text):
             line = line.strip().lstrip("-\u2022 ")
             if len(line) > 20:
-                documented.append(line[:400])
-    if not documented:
-        documented = list(intro.get("objectives") or [])
+                cited_benefit = _evidence_scoped_prose(
+                    line[:400],
+                    supporting_nums,
+                    "",
+                )
+                if cited_benefit:
+                    documented.append(cited_benefit)
 
-    bibliography = back.get("references") or []
-    if len(bibliography) < 2:
-        cite_items = _citation_items_for_pattern(pattern, include_field_sources=True, max_items=10)
-        bibliography = [
-            {
-                "citation_key": _cite_key(i),
-                "full_reference": str(c.get("full_reference") or ""),
-                "title": str(c.get("title") or ""),
-                "source_url": str(c.get("source_url") or ""),
-                "role": str(c.get("role") or "Primary Pattern Evidence"),
-                "document_id": str(c.get("document_id") or ""),
-            }
-            for i, c in enumerate(cite_items[:10], start=1)
-        ]
-    ref_keys = [b.get("citation_key", f"[{i+1}]") for i, b in enumerate(bibliography)]
     econ_analytics = _derive_economic_analytics(pattern, fields, evaluation)
 
-    return {
-        "paper_title": str(fm.get("title") or f"Validation of a Cross-Domain Pattern in {field_pretty}: {pattern.get('title')}"),
+    report_out = {
+        "paper_title": str(fm.get("title") or f"Preliminary Review of {pattern.get('title')}"),
         "pattern_id": int(pattern_id),
         "pattern_title": str(pattern.get("title") or ""),
-        "pattern_statement": str(pattern.get("statement") or ""),
-        "abstract": str(fm.get("abstract") or ""),
+        "pattern_statement": str(intro.get("hypothesis_formulation") or ""),
+        "abstract": _evidence_scoped_prose(
+            str(fm.get("abstract") or ""),
+            relevant_nums,
+            _narrative_gap_fallback("abstract", relevant_nums),
+        ),
         "keywords": list(fm.get("keywords") or []),
         "front_matter": fm,
         "introduction_framework": intro,
@@ -1355,25 +2357,28 @@ def generate_rd_report(pattern_id: int, *, force: bool = False, use_llm: bool = 
         "economic_analytics": econ_analytics,
         "indicators": indicators_eval,
         # Unified Request R&D Paper keys
-        "hypothesis_formulation": str(pattern.get("statement") or intro.get("problem_statement") or ""),
-        "mathematical_proof_or_formalism": _canonical_latex(),
-        "computed_formalism": _computed_formalism_latex(evaluation),
+        "hypothesis_formulation": str(intro.get("hypothesis_formulation") or ""),
+        "mathematical_proof_or_formalism": "No problem-specific proof or formalism is generated or verified by the assessment matrix.",
+        "computed_formalism": "The following calculations are rubric outputs only; they are not a formalization or proof of the research claim.",
         "literature_review": {
             "historical_context": str(intro.get("literature_review") or ""),
-            "inline_citations": ref_keys,
+            "inline_citations": [],
         },
         "documented_benefits": documented[:6],
         "bibliography": bibliography,
+        "evidence_excerpts": evidence_excerpts,
         "matrix_scores": {d: round(evaluation["sd_percent"][d], 1) for d in DIMENSIONS},
         "matrix_evaluation": evaluation,
         "_meta": {
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "report_version": 11,
             "pattern_status": str(pattern.get("status") or "candidate"),
             "fields": fields,
             "llm_assisted": bool(rd_data.get("_llm_synthesis")),
-            "engine": "app/assessment_math.py — Unified 5-Stage (15-Indicator) R&D Validation Paper + Coupled Bell-Curve Matrix",
+            "engine": "app/assessment_math.py — generated report sections and heuristic assessment matrix; not an independent validation engine",
         },
     }
+    return _renumber_report_citations(report_out)
 
 
 def get_or_generate_rd_report(pattern_id: int, force: bool = False, use_llm: bool = True) -> dict[str, Any]:
@@ -1390,10 +2395,12 @@ def get_or_generate_rd_report(pattern_id: int, force: bool = False, use_llm: boo
                 cached = json.loads(str(row["note"] or ""))
                 if (
                     isinstance(cached, dict)
+                    and int((cached.get("_meta") or {}).get("report_version") or 0) >= 11
+                    and bool(str((cached.get("back_matter") or {}).get("pestel_analysis") or "").strip())
                     and cached.get("front_matter")
                     and cached.get("back_matter")
                     and bool(str((cached.get("back_matter") or {}).get("recommended_solutions") or "").strip())
-                    and len(cached.get("bibliography") or []) >= 2
+                    and isinstance(cached.get("bibliography"), list)
                 ):
                     return cached
             except Exception:
@@ -1410,7 +2417,7 @@ def get_or_generate_rd_report(pattern_id: int, force: bool = False, use_llm: boo
                 int(pattern_id),
                 str(report.get("paper_title") or "")[:300],
                 json.dumps(report.get("_meta", {}).get("fields") or []),
-                payload[:60000],
+                payload,
             ),
         )
         conn.commit()
@@ -1420,46 +2427,8 @@ def get_or_generate_rd_report(pattern_id: int, force: bool = False, use_llm: boo
 _CURVE_COLORS = ["#4f46e5", "#0891b2", "#b45309", "#be185d", "#15803d", "#7c3aed", "#dc2626"]
 
 
-def _validate_and_anchor_citations(text: str, total_cites: int, offset: int = 0) -> str:
-    """Ensure every distinct sentence or list item in technical prose is validated by a citation [n]."""
-    raw = str(text or "").strip()
-    if not raw:
-        return ""
-    if total_cites <= 0:
-        total_cites = 1
-
-    lines = [l.strip() for l in raw.split("\n") if l.strip()]
-    if len(lines) > 1:
-        out_lines = []
-        for i, line in enumerate(lines):
-            if re.search(r"\[\d+\]", line):
-                out_lines.append(line)
-            else:
-                cite_idx = ((offset + i) % total_cites) + 1
-                clean = line.rstrip(".")
-                out_lines.append(f"{clean} [{cite_idx}].")
-        return "\n".join(out_lines)
-
-    sentences = [s.strip() for s in re.split(r"(?<=\.)\s+(?=[A-Z])", raw) if s.strip()]
-    if len(sentences) <= 1:
-        if not re.search(r"\[\d+\]", raw):
-            cite_idx = (offset % total_cites) + 1
-            return f"{raw.rstrip('.')} [{cite_idx}]."
-        return raw
-
-    out_sentences = []
-    for i, s in enumerate(sentences):
-        if re.search(r"\[\d+\]", s):
-            out_sentences.append(s)
-        else:
-            cite_idx = ((offset + i) % total_cites) + 1
-            clean = s.rstrip(".")
-            out_sentences.append(f"{clean} [{cite_idx}].")
-    return " ".join(out_sentences)
-
-
-def _format_prose_with_inline_citations(text: str, max_cite: int) -> str:
-    """Format technical prose, preserving KaTeX math equations, Mermaid diagrams, and APA citations."""
+def _format_prose_with_inline_citations(text: str, max_cite: int | set[int]) -> str:
+    """Format prose and math, linking numeric citations to bibliography entries."""
     raw = str(text or "")
 
     # 1. Extract and preserve mermaid code blocks
@@ -1486,15 +2455,24 @@ def _format_prose_with_inline_citations(text: str, max_cite: int) -> str:
 
     raw = re.sub(r"(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?:\\\$|[^\$\n])+\$)", _save_math, raw)
 
-    # 3. Escape HTML on prose
-    escaped = _html.escape(raw)
+    # 3. Remove model-generated citation markers; listed sources are not proof
+    # that an individual sentence is supported by them.
+    pass  # Keep [n] markers to link after HTML escaping
 
-    # 4. Turn [1], [2] into clickable citation anchors
-    def _repl(m: re.Match[str]) -> str:
-        num = int(m.group(1))
-        target = f"#bib-item-{num}" if 1 <= num <= max(1, max_cite) else "#bib-section"
-        return f"<a class='inline-cite' href='{target}' title='Jump to citation [{num}] in Comprehensive Bibliography'>[{num}]</a>"
-    escaped = re.sub(r"\[(\d+)\]", _repl, escaped)
+    # 4. Escape HTML on prose and hyperlink, [2] citations to bibliography
+    escaped = _html.escape(raw)
+    allowed_citations = (
+        set(range(1, max_cite + 1))
+        if isinstance(max_cite, int)
+        else max_cite
+    )
+    if allowed_citations:
+        def _link_cite(m: re.Match[str]) -> str:
+            num = int(m.group(1))
+            if num in allowed_citations:
+                return f'<a href="#bib-item-{num}" class="inline-cite">[{num}]</a>'
+            return m.group(0)
+        escaped = re.sub(r"\[(\d+)\]", _link_cite, escaped)
 
     # 5. Restore math and mermaid blocks
     for idx, mb in enumerate(math_blocks):
@@ -1505,7 +2483,7 @@ def _format_prose_with_inline_citations(text: str, max_cite: int) -> str:
     return escaped
 
 
-def _format_recommended_solutions_html(text: str, max_cite: int) -> str:
+def _format_recommended_solutions_html(text: str, max_cite: int | set[int]) -> str:
     """Format recommended solutions with left-aligned black numbering and fitted margins."""
     raw = str(text or "").strip()
     if (
@@ -1563,18 +2541,32 @@ def generate_appendices_zip_bytes(report: dict[str, Any]) -> bytes:
     title = str(report.get("paper_title") or report.get("pattern_title") or "Technical Appendices")
     ev = report.get("evaluation") or {}
     econ = report.get("economic_analytics") or {}
-    bib = report.get("bibliography") or []
-    excerpts = report.get("evidence_excerpts") or []
+    intro = report.get("introduction_framework") or {}
+    source_evals = _source_evaluations(intro)
+    test_ev = report.get("testing_evaluation") or {}
+    bib = _relevant_bibliography(
+        report.get("bibliography") or [],
+        source_evals,
+        str(test_ev.get("discussion") or ""),
+    )
+    cited_nums = _bibliography_citation_nums(bib)
+    excerpts = [
+        item
+        for item in (report.get("evidence_excerpts") or [])
+        if _cited_source_nums(str(item.get("chunk_text") or "")) & cited_nums
+    ]
 
-    # 1. Appendix A: Mathematical Formalism
+    # 1. Appendix A: Generic assessment rubric equations, not a proof.
     app_a = (
-        "% Sentinari Assessment Matrix - Appendix A: Mathematical Proofs & Formalism\n"
-        "% Conceived & Architected by Dr. Pierre C. Wepener (Inspirari Research Initiative)\n"
+        "% Sentinari Assessment Matrix - generic rubric equations\n"
         f"% Pattern ID: {pid} - {title}\n\n"
         "\\documentclass[11pt,a4paper]{article}\n"
         "\\usepackage{amsmath,amssymb,amsfonts}\n"
         "\\begin{document}\n\n"
-        "\\section*{Appendix A: Mathematical Formalism & Governing Equations}\n\n"
+        "\\section*{Appendix A: Generic Assessment Rubric Equations}\n\n"
+        "\\textbf{Important:} These equations describe the Sentinari scoring rubric only. "
+        "They are not a formalization, proof, or validation of the research claim in this report. "
+        "The rubric scores are heuristic and are not empirical measurements.\\\\\n\n"
         "\\subsection*{1. The Dynamic Coupled Gaussian Bell Curve}\n"
         "The baseline sustainability impact $G_i(x)$ for each dimension $i$ across operational scale $x \\in [0, 10]$:\n"
         "\\begin{equation}\n"
@@ -1614,16 +2606,16 @@ def generate_appendices_zip_bytes(report: dict[str, Any]) -> bytes:
         "weights_w": ev.get("weights"),
         "normalized_impact_sd_percent": ev.get("sd_percent"),
         "impact_level_bands": ev.get("level_bands"),
-        "measured_contributions": ev.get("measured"),
+        "rubric_contributions": ev.get("measured"),
         "sustainability_envelope_summary": {
             "mean_envelope": round(sum(ev.get("envelope") or [0]) / max(1, len(ev.get("envelope") or [1])), 4)
         }
     }
     app_b = json.dumps(app_b_data, indent=2, ensure_ascii=False)
 
-    # 3. Appendix C: Empirical Evidence Excerpts
+    # 3. Appendix C: Recorded source excerpts (not independently verified)
     app_c_lines = [
-        "SENTINARI EMPIRICAL EVIDENCE REPOSITORY - APPENDIX C",
+        "SENTINARI RECORDED SOURCE EXCERPTS - APPENDIX C (NOT INDEPENDENTLY VERIFIED)",
         f"Pattern ID: {pid}",
         f"Title: {title}",
         f"Total Evidence Chunks: {len(excerpts)}",
@@ -1636,19 +2628,19 @@ def generate_appendices_zip_bytes(report: dict[str, Any]) -> bytes:
         app_c_lines.append("")
     app_c = "\n".join(app_c_lines)
 
-    # 4. Appendix D: Macroeconomic & Quantitative Telemetry
+    # 4. Appendix D: Illustrative formula scenarios, not observed telemetry.
     app_d = json.dumps(econ, indent=2, ensure_ascii=False)
 
-    # 5. Bibliography APA 7th Works Cited
+    # 5. References cited in the thesis discussion.
     bib_lines = [
-        "SENTINARI ACADEMIC BIBLIOGRAPHY (APA 7th EDITION) - WORKS CITED",
+        "SENTINARI REFERENCES (APA-STYLE WORKS CITED)",
         f"Pattern ID: {pid}",
-        f"Total Cited Sources: {len(bib)}",
+        f"Source record count: {len(bib)}",
         "=" * 72,
         "",
     ]
     for b in bib:
-        ckey = b.get("citation_key") or "[1]"
+        ckey = b.get("citation_key") or f"[{b.get('_citation_num')}]"
         fref = b.get("full_reference") or ""
         surl = b.get("source_url") or ""
         bib_lines.append(f"{ckey} {fref}")
@@ -1659,10 +2651,10 @@ def generate_appendices_zip_bytes(report: dict[str, Any]) -> bytes:
 
     # 6. Verification Manifest
     files = {
-        "APPENDIX_A_MATHEMATICAL_FORMALISM.tex": app_a.encode("utf-8"),
+        "APPENDIX_A_ASSESSMENT_RUBRIC_EQUATIONS.tex": app_a.encode("utf-8"),
         "APPENDIX_B_INSTANTIATED_PARAMETERS.json": app_b.encode("utf-8"),
-        "APPENDIX_C_EMPIRICAL_EVIDENCE_EXCERPTS.txt": app_c.encode("utf-8"),
-        "APPENDIX_D_MACROECONOMIC_TELEMETRY.json": app_d.encode("utf-8"),
+        "APPENDIX_C_RECORDED_EVIDENCE_EXCERPTS.txt": app_c.encode("utf-8"),
+        "APPENDIX_D_ILLUSTRATIVE_SCENARIOS.json": app_d.encode("utf-8"),
         "BIBLIOGRAPHY_APA7_WORKS_CITED.txt": bib_text.encode("utf-8"),
     }
 
@@ -1677,7 +2669,7 @@ def generate_appendices_zip_bytes(report: dict[str, Any]) -> bytes:
         manifest_lines.append(f"SHA256 ({fname}) = {sha}")
     manifest_lines.append("")
     manifest_lines.append("Author: Dr. Pierre C. Wepener (Inspirari Research Initiative)")
-    manifest_lines.append("All artifacts verified and certified for academic replication.")
+    manifest_lines.append("SHA-256 hashes support file-integrity checks; they do not certify scientific validity.")
     files["VERIFICATION_SHA256_MANIFEST.txt"] = "\n".join(manifest_lines).encode("utf-8")
 
     buf = io.BytesIO()
@@ -1687,12 +2679,8 @@ def generate_appendices_zip_bytes(report: dict[str, Any]) -> bytes:
     return buf.getvalue()
 
 
-PATREON_SPONSOR_URL = "https://www.patreon.com/Rodenbecker/posts/sentinari-173240973?utm_medium=clipboard_copy&utm_source=copyLink&utm_campaign=postshare_creator&utm_content=join_link"
-
-
 def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str:
     """Render the unified 7-Section (15-Indicator) + Request R&D Validation Paper with Section 2 Benefits and Full Assessment Matrix Rubric."""
-    patreon_url = PATREON_SPONSOR_URL
     e = _html.escape
     fm = report.get("front_matter") or {}
     intro = report.get("introduction_framework") or {}
@@ -1702,7 +2690,18 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
     ind_info = report.get("indicators") or {}
 
     lit = report.get("literature_review") or {}
-    bib = report.get("bibliography") or back.get("references") or []
+    source_evals = _source_evaluations(intro)
+    assessed_supporting_nums = _supporting_source_nums(source_evals)
+    bib = _relevant_bibliography(
+        report.get("bibliography") or back.get("references") or [],
+        source_evals,
+        str(test_ev.get("discussion") or ""),
+    )
+    bib_citation_nums = _bibliography_citation_nums(bib)
+    relevant_nums = _relevant_source_nums(source_evals) & bib_citation_nums
+    supporting_nums = _supporting_source_nums(source_evals) & bib_citation_nums
+    constructive_nums = _constructive_source_nums(source_evals) & bib_citation_nums
+    assessed_constructive_nums = _constructive_source_nums(source_evals)
     meta = report.get("_meta") or {}
     ev = report.get("matrix_evaluation") or {}
     sd: dict[str, float] = report.get("matrix_scores") or {}
@@ -1720,11 +2719,6 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
         for s in stages
     )
 
-    inline_keys = intro.get("inline_citations") or lit.get("inline_citations") or [b.get("citation_key", f"[{i+1}]") for i, b in enumerate(bib)]
-    cite_keys = "".join(
-        f"<a class='cite-key' href='#bib-item-{re.sub(r'[^0-9]', '', str(k)) or '1'}' title='Jump to reference {e(str(k))}'>{e(str(k))}</a>"
-        for k in inline_keys
-    )
     objectives = intro.get("objectives") or []
 
     # 1. Calibrate Assessment Matrix Rubric & Dynamic Bands from new-assessment-matrix.xlsx
@@ -1746,14 +2740,16 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
         raw_b = str((report.get("pattern") or {}).get("benefits") or "")
         if raw_b:
             documented_benefits = [line.strip().lstrip("-• 0123456789.") for line in re.split(r"\n+|\d+\.\s", raw_b) if len(line.strip()) > 15]
-    if not documented_benefits:
-        documented_benefits = list(objectives or [])
 
     benefit_cards = []
     for idx, b_text in enumerate(documented_benefits, start=1):
         clean_text = re.sub(r"^\d+[\.\)]\s*", "", str(b_text)).strip()
-        val_text = _validate_and_anchor_citations(clean_text, len(bib), offset=idx-1)
-        fmt_text = _format_prose_with_inline_citations(val_text, len(bib))
+        val_text = _evidence_scoped_prose(
+            clean_text,
+            supporting_nums,
+            _narrative_gap_fallback("benefits", relevant_nums),
+        )
+        fmt_text = _format_prose_with_inline_citations(val_text, bib_citation_nums)
         benefit_cards.append(
             f"<div class='benefit-card'>"
             f"<span class='benefit-num'>{idx}.</span>"
@@ -1764,7 +2760,7 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
     if not benefits_cards_html:
         benefits_cards_html = (
             f"<div class='benefit-card'><span class='benefit-num'>1.</span>"
-            f"<div class='benefit-body'>Validated cross-domain systemic stability and robust decentralization <a class='inline-cite' href='#bib-item-1' title='Jump to citation [1] in Comprehensive Bibliography'>[1]</a>.</div></div>"
+            f"<div class='benefit-body'>No source-cited benefits can be presented; recorded potential benefits remain unverified.</div></div>"
         )
 
     # 3. Parameter Guide & Explanatory Tag Legend
@@ -1887,38 +2883,113 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
     hypothesis_text = str(report.get("hypothesis_formulation") or report.get("pattern_statement") or intro.get("problem_statement") or "")
     problem_text = str(intro.get("problem_statement") or hypothesis_text)
     lit_raw_text = str(intro.get("literature_review") or lit.get("historical_context") or "")
+    problem_text_val = _evidence_scoped_prose(
+        problem_text,
+        supporting_nums,
+        _narrative_gap_fallback("problem statement", relevant_nums),
+    )
+    problem_html = _format_prose_with_inline_citations(problem_text_val, bib_citation_nums)
 
-    problem_text_val = _validate_and_anchor_citations(problem_text, len(bib), offset=0)
-    problem_html = _format_prose_with_inline_citations(problem_text_val, len(bib))
+    hyp_text_val = _evidence_scoped_prose(
+        hypothesis_text,
+        supporting_nums,
+        _narrative_gap_fallback("thesis", relevant_nums),
+    )
+    hyp_html = _format_prose_with_inline_citations(hyp_text_val, bib_citation_nums)
 
-    hyp_text_val = _validate_and_anchor_citations(hypothesis_text, len(bib), offset=1)
-    hyp_html = _format_prose_with_inline_citations(hyp_text_val, len(bib))
+    lit_val = _evidence_scoped_prose(
+        lit_raw_text,
+        relevant_nums,
+        _narrative_gap_fallback("literature review", relevant_nums),
+    )
+    lit_html = _format_prose_with_inline_citations(lit_val, bib_citation_nums)
 
-    lit_val = _validate_and_anchor_citations(lit_raw_text, len(bib), offset=2)
-    lit_html = _format_prose_with_inline_citations(lit_val, len(bib))
+    objectives_val = _evidence_scoped_prose(
+        "\n\n".join(str(o) for o in objectives),
+        supporting_nums,
+        _narrative_gap_fallback("objectives", relevant_nums),
+    )
+    objectives_html = f"<li>{_format_prose_with_inline_citations(objectives_val, bib_citation_nums)}</li>"
 
-    objectives_html = "".join(f"<li>{_format_prose_with_inline_citations(_validate_and_anchor_citations(str(o), len(bib), offset=i), len(bib))}</li>" for i, o in enumerate(objectives))
+    arch_val = _evidence_scoped_prose(
+        str(meth.get("system_architecture") or ""),
+        supporting_nums,
+        _narrative_gap_fallback("system architecture", relevant_nums),
+    )
+    arch_html = _format_prose_with_inline_citations(arch_val, bib_citation_nums)
 
-    arch_val = _validate_and_anchor_citations(str(meth.get('system_architecture') or ''), len(bib), offset=3)
-    arch_html = _format_prose_with_inline_citations(arch_val, len(bib))
+    specs_val = _evidence_scoped_prose(
+        str(meth.get("technical_specifications") or ""),
+        supporting_nums,
+        _narrative_gap_fallback("technical specifications", relevant_nums),
+    )
+    specs_html = _format_prose_with_inline_citations(specs_val, bib_citation_nums)
 
-    specs_val = _validate_and_anchor_citations(str(meth.get('technical_specifications') or ''), len(bib), offset=4)
-    specs_html = _format_prose_with_inline_citations(specs_val, len(bib))
+    setup_val = _evidence_scoped_prose(
+        str(test_ev.get("experimental_setup") or ""),
+        supporting_nums,
+        _narrative_gap_fallback("setup", relevant_nums),
+    )
+    setup_html = _format_prose_with_inline_citations(setup_val, bib_citation_nums)
 
-    setup_val = _validate_and_anchor_citations(str(test_ev.get('experimental_setup') or ''), len(bib), offset=5)
-    setup_html = _format_prose_with_inline_citations(setup_val, len(bib))
+    results_val = _evidence_scoped_prose(
+        str(test_ev.get("data_analysis_results") or ""),
+        supporting_nums,
+        _narrative_gap_fallback("results", relevant_nums),
+    )
+    results_html = _format_prose_with_inline_citations(results_val, bib_citation_nums)
 
-    results_val = _validate_and_anchor_citations(str(test_ev.get('data_analysis_results') or ''), len(bib), offset=6)
-    results_html = _format_prose_with_inline_citations(results_val, len(bib))
+    discussion_fallback = _discussion_gap_fallback(relevant_nums)
+    disc_val = _evidence_scoped_prose(
+        str(test_ev.get("discussion") or ""),
+        relevant_nums,
+        discussion_fallback,
+    )
+    disc_html = _format_prose_with_inline_citations(disc_val, bib_citation_nums)
+    _tally = _discussion_stance_tally(source_evals, _cited_source_nums(disc_val) & bib_citation_nums)
+    if sum(_tally.values()):
+        disc_html += (
+            "</p><p class='body' style='font-size:12px;color:#475569;border-top:1px solid #e2e8f0;padding-top:8px;'>"
+            f"<b>Evidence weighed:</b> {_tally['strengthen']} source(s) strengthen, "
+            f"{_tally['qualify']} qualify and {_tally['challenge']} challenge the thesis. "
+            "Stances come from an automated per-source review and are unverified; only sources cited above are counted."
+        )
+        _cited_for_domains = _cited_source_nums(disc_val) & bib_citation_nums
+        _domains = sorted({
+            str(it.get("field") or "").replace("-", " ").title()
+            for it in source_evals
+            if str(it.get("source_num") or "").isdigit() and int(it["source_num"]) in _cited_for_domains and it.get("field")
+        })
+        if _domains:
+            disc_html += f" Scientific domains represented in the cited evidence: {_e_join(_domains)}."
 
-    disc_val = _validate_and_anchor_citations(str(test_ev.get("discussion") or ""), len(bib), offset=7)
-    disc_html = _format_prose_with_inline_citations(disc_val, len(bib))
+    conc_raw = str(back.get("conclusion") or "").strip()
+    prereq_raw = str(back.get("deployment_prerequisites") or "").strip()
+    viab_combined = conc_raw
+    if prereq_raw and prereq_raw not in conc_raw:
+        viab_combined = f"{conc_raw}\n\n{prereq_raw}".strip() if conc_raw else prereq_raw
+    conclusion_fallback = _report_evidence_gap_fallback(
+        "conclusion",
+        relevant_nums,
+        assessed_supporting_nums,
+    )
+    viab_val = _evidence_scoped_prose(
+        viab_combined,
+        relevant_nums,
+        conclusion_fallback,
+    )
+    viab_html = "".join(
+        f"<p class='body'>{_format_prose_with_inline_citations(paragraph, bib_citation_nums)}</p>"
+        for paragraph in viab_val.split("\n\n")
+        if paragraph.strip()
+    ) or "<p class='body'>Conclusion pending independent review.</p>"
 
-    viab_val = _validate_and_anchor_citations(str(back.get("deployment_prerequisites") or ""), len(bib), offset=8)
-    viab_html = _format_prose_with_inline_citations(viab_val, len(bib))
-
-    future_val = _validate_and_anchor_citations(str(back.get("future_scope") or ""), len(bib), offset=9)
-    future_html = _format_prose_with_inline_citations(future_val, len(bib))
+    future_val = _evidence_scoped_prose(
+        str(back.get("future_scope") or ""),
+        supporting_nums,
+        _narrative_gap_fallback("future scope", relevant_nums),
+    )
+    future_html = _format_prose_with_inline_citations(future_val, bib_citation_nums)
 
     rec_sol_raw = str(
         report.get("recommended_solutions")
@@ -1930,16 +3001,45 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
         or "not possible to render any recommendations" in rec_sol_raw.lower()
         or "further analysis and in-depth study" in rec_sol_raw.lower()
     ):
-        rec_sol_raw = _generate_substantive_recommended_solutions(
-            pattern, field_pretty, str(intro.get("problem_statement") or ""), str(intro.get("literature_review") or ""), bib, report.get("matrix_evaluation")
-        )
-    rec_sol_html = _format_recommended_solutions_html(rec_sol_raw, len(bib))
+        # `pattern` / `field_pretty` are not defined in the render scope (previous NameError).
+        rec_sol_raw = RECOMMENDED_SOLUTIONS_FALLBACK
+    rec_sol_raw = _evidence_scoped_prose(
+        rec_sol_raw,
+        relevant_nums,
+        _report_evidence_gap_fallback(
+            "recommendation",
+            relevant_nums,
+            assessed_supporting_nums,
+        ),
+    )
+    rec_sol_html = _format_recommended_solutions_html(rec_sol_raw, bib_citation_nums)
 
-    arch_nodes = meth.get("architecture_nodes") or [
-        "1. Domain Evidence Intake",
-        "2. Cross-Field Mechanism",
-        "3. Coupled Matrix Guard",
-        "4. Validated Actuation",
+    pestel_raw = str(back.get("pestel_analysis") or report.get("pestel_analysis") or "").strip()
+    if not pestel_raw:
+        pestel_raw = (
+            "A source-grounded PESTEL assessment could not be generated from the current evidence. "
+            "The six dimensions and their global implications remain undetermined pending relevant sources."
+        )
+    pestel_val = _evidence_scoped_prose(
+        pestel_raw,
+        relevant_nums,
+        "No relevant cited evidence is available for a defensible global PESTEL assessment.",
+    )
+    pestel_html = _pestel_html(pestel_raw, bib_citation_nums)
+
+    raw_arch_nodes = meth.get("architecture_nodes") or []
+    arch_nodes = [
+        _evidence_scoped_prose(str(node), supporting_nums, "").strip()
+        for node in raw_arch_nodes
+    ]
+    arch_nodes = [
+        node for node in arch_nodes
+        if node and node != "Uncited or unverified sentence(s) were omitted."
+    ] or [
+        "Proposed: define the question",
+        "Review cited evidence",
+        "Design reproducible validation",
+        "Seek independent review",
     ]
     arch_flow_html = "<span class='arch-arrow'>&rarr;</span>".join(
         f"<span class='arch-node'>{e(str(n))}</span>" for n in arch_nodes
@@ -1947,11 +3047,12 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
 
     bib_rows_list: list[str] = []
     for idx, b in enumerate(bib, start=1):
+        citation_num = int(b.get("_citation_num") or idx)
         role = str(b.get("role") or "Cited Library Dataset")
         fref = _format_apa_ref_html(str(b.get("full_reference") or ""), str(b.get("source_url") or ""))
         bib_rows_list.append(
-            f"<div class='bib-item' id='bib-item-{idx}'>"
-            f"<div class='bib-num'>{idx}.</div>"
+            f"<div class='bib-item' id='bib-item-{citation_num}'>"
+            f"<div class='bib-num'>{citation_num}.</div>"
             f"<div class='bib-content'>"
             f"<p class='bib-ref'>{fref}</p>"
             f"<span class='bib-role'>{e(role)}</span>"
@@ -1963,7 +3064,10 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
         bib_rows = "<div class='bib-item'><p class='bib-ref'>No citation-ready source documents recorded for this pattern's evidence yet.</p></div>"
 
     appendices = back.get("appendices") or []
-    appendices_html = "".join(f"<li>{e(str(a))}</li>" for a in appendices)
+    appendices_html = "".join(
+        f"<li>{_format_prose_with_inline_citations(str(a), bib_citation_nums)}</li>"
+        for a in appendices
+    )
 
     sd_rows = "".join(
         "<div class='sdrow'>"
@@ -1991,7 +3095,11 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
 
     formalism = _canonical_latex()
     computed = _computed_formalism_latex(ev)
-    abstract_text = str(report.get("abstract") or fm.get("abstract") or "")
+    abstract_text = _evidence_scoped_prose(
+        str(report.get("abstract") or fm.get("abstract") or ""),
+        relevant_nums,
+        _narrative_gap_fallback("abstract", relevant_nums),
+    )
     abs_words = len(abstract_text.split())
 
     raw_impl = meth.get("implementation_process")
@@ -2015,10 +3123,12 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
             else:
                 impl_steps = [s]
 
-    if impl_steps:
-        impl_html = "<ol class='step-list'>" + "".join(f"<li>{e(st.lstrip('0123456789.- ')) if not st.startswith('Step') else e(st)}</li>" for st in impl_steps) + "</ol>"
-    else:
-        impl_html = "<p class='body'>No implementation process recorded.</p>"
+    impl_text = _evidence_scoped_prose(
+        "\n\n".join(impl_steps),
+        supporting_nums,
+        _narrative_gap_fallback("implementation", relevant_nums),
+    )
+    impl_html = f"<p class='body'>{_format_prose_with_inline_citations(impl_text, bib_citation_nums)}</p>"
 
     curve_payload = json.dumps(
         {
@@ -2052,84 +3162,253 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
         "</tr>"
         for m in (econ.get("metrics") or [])
     )
-    econ_payload = json.dumps(econ.get("trajectory") or {}, ensure_ascii=False)
-    supp_yield_val = float(econ.get("supp_yield_pct") or 65.0)
-
     generated = str(meta.get("generated_at") or "")
     pct_done = float(ind_info.get("progress_pct") or 100.0)
     ind_done = int(ind_info.get("completed_indicators") or 15)
 
+    design_applicable = False
     eng_trial = None
+    workbench_rec_additions: list[str] = []
     try:
-        from .theoretical_engineering import get_theoretical_engineering_trial
-        eng_trial = get_theoretical_engineering_trial(pid)
-    except Exception as ex:
+        from .theoretical_engineering import (
+            DB_PATH as _ENG_DB_PATH,
+            extract_substantive_workbench_recommendations,
+            get_theoretical_engineering_trial,
+            is_engineering_design_applicable,
+        )
+        design_applicable = is_engineering_design_applicable(
+            pid,
+            str(report.get("pattern_title") or report.get("paper_title") or ""),
+            str(report.get("pattern_statement") or ""),
+            list(meta.get("fields") or []),
+        )
+        if design_applicable:
+            # CAD generation is intentionally queued from the report UI. Do not
+            # invoke Gemma or CadQuery while rendering the R&D paper.
+            eng_trial = None
+        else:
+            # Read any cached workbench row read-only so valid architectural/operational arguments
+            # can be folded into Section 6 Recommendations without rendering the Engineering Workbench
+            try:
+                with sqlite3.connect(f"file:///{_ENG_DB_PATH.as_posix()}?mode=ro", uri=True) as _econn:
+                    _econn.row_factory = sqlite3.Row
+                    _erow = _econn.execute(
+                        "SELECT steps_json FROM theoretical_engineering WHERE pattern_id = ?",
+                        (int(pid),),
+                    ).fetchone()
+                    if _erow and _erow["steps_json"]:
+                        workbench_rec_additions = extract_substantive_workbench_recommendations(
+                            {"steps": json.loads(str(_erow["steps_json"]))}
+                        )
+            except Exception:
+                pass
+    except Exception:
         pass
 
-    eng_steps_html_parts = []
-    if eng_trial and eng_trial.get("steps"):
-        steps_dict = eng_trial["steps"]
-        step_keys = [
-            ("define_need", "1. Define the Need"),
-            ("establish_requirements", "2. Establish Requirements"),
-            ("generate_concepts", "3. Generate Concepts"),
-            ("select_architecture", "4. Select an Architecture"),
-            ("preliminary_design", "5. Develop Preliminary Design"),
-            ("critical_behavior", "6. Analyze Critical Behavior"),
-            ("detailed_design", "7. Complete Detailed Design"),
-            ("prototype_and_test", "8. Prototype and Test"),
-            ("verify", "9. Verify"),
-            ("validate_and_release", "10. Validate and Release"),
-        ]
-        for key, label in step_keys:
-            st = steps_dict.get(key) or {}
-            st_title = st.get("title") or label
-            st_content = str(st.get("content") or "").strip()
-            # Clean any redundant leading markdown step heading inside body
-            st_content = re.sub(r"^(?:#{1,4}\s*)?(?:Step\s*)?\d+[\.\:\-\s]*[^\n\r]*\n", "", st_content).strip()
-            fmt_content = _format_prose_with_inline_citations(st_content, len(bib))
-            eng_steps_html_parts.append(
-                f"<div class='eng-step-card' id='eng-step-{key}'>"
-                f"<div class='eng-step-head'>"
-                f"<span class='eng-step-num'>{label.split('.')[0]}</span>"
-                f"<span class='eng-step-title'>{e(st_title)}</span>"
-                f"</div>"
-                f"<div class='eng-step-body'>{fmt_content}</div>"
-                f"</div>"
+    if workbench_rec_additions:
+        extra_block = "\n".join(workbench_rec_additions)
+        rec_sol_raw = f"{rec_sol_raw}\n\n{extra_block}".strip() if rec_sol_raw else extra_block
+        rec_sol_raw = _evidence_scoped_prose(
+            rec_sol_raw,
+            relevant_nums,
+            _report_evidence_gap_fallback(
+                "recommendation",
+                relevant_nums,
+                assessed_supporting_nums,
+            ),
+        )
+    rec_sol_html = _format_recommended_solutions_html(rec_sol_raw, bib_citation_nums)
+
+    workbench_section_html = ""
+    workbench_nav_btn_html = ""
+    has_mermaid_diagram = False
+
+    if design_applicable and eng_trial:
+        eng_steps_html_parts = []
+        if eng_trial.get("steps"):
+            steps_dict = eng_trial["steps"]
+            step_keys = [
+                ("define_need", "1. Define the Need"),
+                ("establish_requirements", "2. Establish Requirements"),
+                ("generate_concepts", "3. Generate Concepts"),
+                ("select_architecture", "4. Select an Architecture"),
+                ("preliminary_design", "5. Develop Preliminary Design"),
+                ("critical_behavior", "6. Analyze Critical Behavior"),
+                ("detailed_design", "7. Complete Detailed Design"),
+                ("prototype_and_test", "8. Prototype and Test"),
+                ("verify", "9. Verify"),
+                ("validate_and_release", "10. Validate and Release"),
+            ]
+            for key, label in step_keys:
+                st = steps_dict.get(key) or {}
+                st_title = st.get("title") or label
+                st_content = str(st.get("content") or "").strip()
+                st_content = re.sub(r"^(?:#{1,4}\s*)?(?:Step\s*)?\d+[\.\:\-\s]*[^\n\r]*\n", "", st_content).strip()
+                fmt_content = _format_prose_with_inline_citations(st_content, bib_citation_nums)
+                eng_steps_html_parts.append(
+                    f"<div class='eng-step-card' id='eng-step-{key}'>"
+                    f"<div class='eng-step-head'>"
+                    f"<span class='eng-step-num'>{label.split('.')[0]}</span>"
+                    f"<span class='eng-step-title'>{e(st_title)}</span>"
+                    f"</div>"
+                    f"<div class='eng-step-body'>{fmt_content}</div>"
+                    f"</div>"
+                )
+        eng_steps_html = "".join(eng_steps_html_parts)
+
+        eng_cad_svg = str((eng_trial or {}).get("cad_svg") or "").strip()
+        eng_openscad_code = str((eng_trial or {}).get("openscad_code") or "").strip()
+        cad_drawing_html = ""
+        if eng_cad_svg:
+            cad_drawing_html = (
+                f'<div class="cad-drawing-wrap" style="margin:20px 0;background:#070e1b;border:1px solid #1e3a5f;border-radius:10px;padding:16px;">'
+                f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #1e293b;flex-wrap:wrap;gap:8px;">'
+                f'<div style="font-weight:700;font-size:13px;color:#38bdf8;">Engineering CAD Technical Drawing &mdash; ISO 128-3 / BS 8888 Orthographic Blueprint</div>'
+                f'<div style="display:flex;gap:8px;align-items:center;">'
+                f'<a class="top-btn" href="/api/patterns/{pid}/theoretical-engineering/download-svg" download="pattern_{pid}_cad_drawing.svg" style="background:#0284c7;color:#fff;font-size:11.5px;padding:5px 12px;text-decoration:none;border-radius:6px;font-weight:600;">Download SVG Vector</a>'
+                f'<a class="top-btn" href="/api/patterns/{pid}/theoretical-engineering/download-cad" download="pattern_{pid}_cad_model.scad" style="background:#059669;color:#fff;font-size:11.5px;padding:5px 12px;text-decoration:none;border-radius:6px;font-weight:600;">Download 3D OpenSCAD (.scad)</a>'
+                f'</div></div>'
+                f'<div style="width:100%;overflow-x:auto;text-align:center;background:#040812;border-radius:6px;padding:8px 0;border:1px solid #0f1f38;">{eng_cad_svg}</div>'
+                f'</div>'
             )
-    eng_steps_html = "".join(eng_steps_html_parts)
 
-    eng_diagram_html = ""
-    diagram_code = str((eng_trial or {}).get("mermaid_diagram") or "").strip()
-    if diagram_code:
-        eng_diagram_html = (
-            f'<div class="mermaid-diagram-wrap" style="margin:16px 0;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:16px;text-align:center;">'
-            f'<div style="font-weight:700;font-size:12.5px;color:#334155;margin-bottom:10px;">Theoretical System Architecture Flow &mdash; {e(str(report.get("paper_title") or ""))}</div>'
-            f'<pre class="mermaid">{_html.escape(diagram_code)}</pre>'
-            f'</div>'
-        )
-    else:
-        eng_diagram_html = (
-            f'<div class="mermaid-diagram-wrap" style="margin:16px 0;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;padding:24px 20px;text-align:center;color:#64748b;">'
-            f'<div style="font-size:22px;margin-bottom:6px;">📐</div>'
-            f'<div style="font-weight:700;font-size:14px;color:#475569;margin-bottom:4px;">No Drawings Applicable</div>'
-            f'<div style="font-size:12px;color:#94a3b8;max-width:540px;margin:0 auto;line-height:1.5;">This pattern investigates an analytical, mathematical, or empirical formulation that operates without a physical architectural or kinematic schematic.</div>'
-            f'</div>'
+        eng_diagram_html = ""
+        diagram_code = str((eng_trial or {}).get("mermaid_diagram") or "").strip()
+        if diagram_code:
+            has_mermaid_diagram = True
+            eng_diagram_html = (
+                f'<div class="mermaid-diagram-wrap" style="margin:16px 0;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:16px;text-align:center;">'
+                f'<div style="font-weight:700;font-size:12.5px;color:#334155;margin-bottom:10px;">Conceptual Architecture Flow &mdash; {e(str(report.get("paper_title") or ""))}</div>'
+                f'<pre class="mermaid">{_html.escape(diagram_code)}</pre>'
+                f'</div>'
+            )
+
+        eng_prototype_code = str((eng_trial or {}).get("prototype_code") or "")
+        eng_matlab_code = str((eng_trial or {}).get("matlab_code") or "")
+        eng_status_summary = e(
+            str((eng_trial or {}).get("summary") or
+                "Engineering draft unavailable; no execution or validation is implied.")
         )
 
-    eng_prototype_code = str((eng_trial or {}).get("prototype_code") or "")
-    eng_matlab_code = str((eng_trial or {}).get("matlab_code") or "")
+        handbook_registry_html = ""
+        try:
+            from .engineering_formulas import detect_engineering_vocations, generate_handbook_formulas_html
+            vocs = detect_engineering_vocations(
+                str(report.get("paper_title") or ""),
+                str(report.get("domain") or "")
+            )
+            handbook_registry_html = generate_handbook_formulas_html(vocs)
+        except Exception:
+            pass
 
-    handbook_registry_html = ""
-    try:
-        from .engineering_formulas import detect_engineering_vocations, generate_handbook_formulas_html
-        vocs = detect_engineering_vocations(
-            str(report.get("paper_title") or ""),
-            str(report.get("domain") or "")
+        workbench_nav_btn_html = (
+            '<a class="top-btn" href="#theoretical-engineering-section" '
+            'style="background:#fef3c7;color:#92400e;border-color:#fde68a;font-weight:700;">'
+            '&#9881;&#65039; Engineer in Theory</a>'
         )
-        handbook_registry_html = generate_handbook_formulas_html(vocs)
-    except Exception as ex:
-        pass
+        workbench_section_html = f"""
+  <!-- THEORETICAL ENGINEERING WORKBENCH: "ENGINEER THIS SYSTEM IN THEORY" -->
+  <section class="card" id="theoretical-engineering-section" style="border-top:4px solid #f59e0b;">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">
+      <div>
+        <h3 class="sec" style="margin:0;">&#9881;&#65039; Theoretical Engineering Workbench: "Engineer this System in Theory"</h3>
+        <p class="body" style="font-size:13px;color:#475569;margin-top:4px;">Gemma drafted a 10-step engineering walkthrough, ISO 128 CAD drawing, and parametric simulation code for this design-applicable pattern.</p>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="ind-tag" style="background:#fffbeb;color:#92400e;border-color:#fde68a;font-weight:700;">Engineering Design Blueprint</span>
+      </div>
+    </div>
+
+    <div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;" class="top-actions">
+      <button type="button" class="top-btn" onclick="runEngineeringTrial()" style="background:#0f172a;color:#fff;font-weight:700;border:none;cursor:pointer;padding:8px 16px;">Generate Engineering Draft with Gemma</button>
+      <a class="top-btn" href="/api/patterns/{pid}/theoretical-engineering/download-prototype" download="pattern_{pid}_prototype_sim.py" onclick="downloadPrototypeFile(); return false;" style="background:#4338ca;color:#fff;border-color:#4338ca;font-weight:700;padding:8px 16px;cursor:pointer;">Download Prototype (.py)</a>
+      <a class="top-btn" href="/api/patterns/{pid}/theoretical-engineering/download-matlab" download="pattern_{pid}_sim_model.m" onclick="downloadMatlabFile(); return false;" style="background:#0284c7;color:#fff;border-color:#0284c7;font-weight:700;padding:8px 16px;cursor:pointer;">Download MATLAB (.m)</a>
+      <a class="top-btn" href="/api/patterns/{pid}/theoretical-engineering/download-cad" download="pattern_{pid}_cad_model.scad" onclick="downloadCadFile(); return false;" style="background:#059669;color:#fff;border-color:#059669;font-weight:700;padding:8px 16px;cursor:pointer;">Download 3D CAD (.scad)</a>
+      <span id="engTrialSpinner" style="display:none;font-size:12px;color:#b45309;font-weight:600;">Gemma is drafting the engineering walkthrough...</span>
+    </div>
+
+    <p class="body" style="font-size:12px;color:#7c2d12;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:10px 14px;margin-top:12px;">{eng_status_summary} Treat all steps and code as proposals until independently reviewed and executed.</p>
+
+    <div style="margin-top:18px;">
+      {cad_drawing_html}
+      {eng_diagram_html}
+      {eng_steps_html}
+    </div>
+
+    {handbook_registry_html}
+
+    <div class="code-box-wrap" style="margin-top:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;background:#1e293b;color:#f8fafc;padding:8px 14px;border-top-left-radius:10px;border-top-right-radius:10px;font-size:12px;font-family:Consolas,monospace;flex-wrap:wrap;gap:8px;">
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button type="button" id="pyTabBtn" onclick="switchCodeTab('py')" style="background:#334155;color:#fff;border:none;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:11.5px;">draft_prototype_simulator.py</button>
+          <button type="button" id="mTabBtn" onclick="switchCodeTab('m')" style="background:transparent;color:#94a3b8;border:none;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:11.5px;">pattern_{pid}_sim_model.m</button>
+          <button type="button" id="cadTabBtn" onclick="switchCodeTab('cad')" style="background:transparent;color:#94a3b8;border:none;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:11.5px;">pattern_{pid}_cad_model.scad</button>
+        </div>
+        <div>
+          <button type="button" id="copyCurrentCodeBtn" onclick="copyActiveCode()" style="background:#0f172a;color:#38bdf8;border:1px solid #334155;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:11px;font-weight:600;">Copy Active Code</button>
+        </div>
+      </div>
+      <div id="pyCodeContainer">
+        <pre id="prototypeCodeBlock" style="margin:0;background:#0f172a;color:#a5f3fc;padding:16px;border-bottom-left-radius:10px;border-bottom-right-radius:10px;font-family:Consolas,monospace;font-size:11.5px;line-height:1.6;overflow-x:auto;max-height:420px;">{e(eng_prototype_code)}</pre>
+      </div>
+      <div id="mCodeContainer" style="display:none;">
+        <pre id="matlabCodeBlock" style="margin:0;background:#0f172a;color:#fed7aa;padding:16px;border-bottom-left-radius:10px;border-bottom-right-radius:10px;font-family:Consolas,monospace;font-size:11.5px;line-height:1.6;overflow-x:auto;max-height:420px;">{e(eng_matlab_code)}</pre>
+      </div>
+      <div id="cadCodeContainer" style="display:none;">
+        <pre id="cadCodeBlock" style="margin:0;background:#0f172a;color:#86efac;padding:16px;border-bottom-left-radius:10px;border-bottom-right-radius:10px;font-family:Consolas,monospace;font-size:11.5px;line-height:1.6;overflow-x:auto;max-height:420px;">{e(eng_openscad_code)}</pre>
+      </div>
+    </div>
+  </section>"""
+
+    cadquery_manifest = None
+    blender_animation_available = False
+    if design_applicable and str(pid) == "257":
+        try:
+            from .cadquery_jobs import cadquery_output_dir, read_manifest
+            _cad_dir = cadquery_output_dir(int(pid))
+            cadquery_manifest = read_manifest(int(pid))
+            blender_animation_available = (_cad_dir / "pattern_257_exploded.blend").is_file()
+        except Exception:
+            cadquery_manifest = None
+    cadquery_available = design_applicable and str(pid) == "257"
+    cadquery_downloads_html = ""
+    if cadquery_manifest:
+        blender_link = (
+            f' &middot; <button type="button" onclick="openBlenderAnimation()" style="border:0;background:#f97316;color:#fff;border-radius:5px;padding:3px 8px;cursor:pointer;font-weight:700;">Open Blender</button>'
+            f' &middot; <a href="/api/patterns/{pid}/cadquery/download/pattern_257_exploded.blend">Download .blend</a>'
+            if blender_animation_available else ""
+        )
+        cadquery_downloads_html = (
+            '<div id="cadQueryDownloads" style="display:block;margin-top:14px;padding:12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;">'
+            '<b>CAD artifacts ready:</b> '
+            f'<a href="/api/patterns/{pid}/cadquery/download/pattern_257_assembly.step">Assembly STEP</a> &middot; '
+            f'<a href="/api/patterns/{pid}/cadquery/download/manifest.json">Manifest</a> &middot; '
+            f'<a href="/api/patterns/{pid}/cadquery/download/enclosure.stl">Enclosure STL</a> &middot; '
+            f'<a href="/api/patterns/{pid}/technical-manual.pdf">Technical Manual PDF</a>{blender_link}'
+            '</div>'
+        )
+    if cadquery_available:
+        workbench_nav_btn_html = (
+            '<a class="top-btn" href="#cadquery-section" '
+            'style="background:#dbeafe;color:#1e3a8a;border-color:#93c5fd;font-weight:700;">'
+            '&#9881; Engineering CAD Package</a>'
+        )
+        workbench_section_html = f"""
+  <section class="card" id="cadquery-section" style="border-top:4px solid #2563eb;">
+    <h3 class="sec" style="margin:0;">Engineering CAD Package</h3>
+    <p class="body" style="font-size:13px;color:#475569;margin-top:6px;">
+      CAD generation runs outside the R&amp;D report process. The report remains responsive while the
+      validated provisional specification is converted into STEP and STL artifacts.
+    </p>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;">
+      <button type="button" class="top-btn" onclick="startCadQuery()" style="background:#1d4ed8;color:#fff;border:none;font-weight:700;padding:8px 16px;cursor:pointer;">Generate CAD Package</button>
+      <span id="cadQueryStatus" style="font-size:12px;color:#475569;">Not started</span>
+    </div>
+    {cadquery_downloads_html}
+    <p class="body" style="font-size:12px;color:#7c2d12;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:10px 14px;margin-top:12px;">
+      Provisional CAD only. Dimensions, materials, tolerances, sealing, electronics, sensor fit and manufacturing remain subject to engineering review.
+    </p>
+  </section>"""
 
     hypothesis_stamp_html = ""
     automated_invariant_html = ""
@@ -2140,20 +3419,19 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
     except Exception as ex:
         pass
 
-    if is_admin:
-        admin_actions_html = (
-            f'<a class="top-btn primary" href="/api/patterns/{pid}/rd-paper.pdf" target="_blank">&#11015; Download Full Visual R&amp;D Paper (.pdf)</a>\n'
-            f'<button class="top-btn" type="button" onclick="window.print()" style="background:#047857;color:#fff;border-color:#047857;font-weight:700;">&#128424; Print / Save Full Visual PDF</button>\n'
-            f'<a class="top-btn" href="/api/patterns/{pid}/appendices.zip" style="background:#0f172a;color:#fff;border-color:#0f172a;">&#128230; Download Appendices (.zip)</a>\n'
-            f'<span class="top-btn" style="background:#fef3c7;color:#92400e;border-color:#fde68a;font-weight:700;">&#128275; Chief Architect: Dr. Pierre C. Wepener (Unlocked)</span>'
-        )
-        appendices_btn_html = f'<a class="top-btn" href="/api/patterns/{pid}/appendices.zip" style="background:#0f172a;color:#fff;border-color:#0f172a;font-weight:700;padding:8px 16px;">&#128230; Download Technical Appendices (.zip)</a>'
-    else:
-        admin_actions_html = (
-            f'<a class="top-btn" href="{patreon_url}" target="_blank" rel="noopener noreferrer" style="background:#ff424d;color:#fff;border-color:#ff424d;font-weight:700;box-shadow:0 2px 8px rgba(255,66,77,0.3);">&#128150; Sponsor on Patreon to Download / Read Further &rarr;</a>\n'
-            f'<button type="button" class="top-btn" onclick="openArchitectUnlockModal()" style="background:#f8fafc;color:#1e293b;border:1px solid #cbd5e1;cursor:pointer;">&#128273; Chief Architect Unlock</button>'
-        )
-        appendices_btn_html = f'<a class="top-btn" href="{patreon_url}" target="_blank" rel="noopener noreferrer" style="background:#ff424d;color:#fff;border-color:#ff424d;font-weight:700;padding:8px 16px;box-shadow:0 2px 8px rgba(255,66,77,0.3);">&#128150; Sponsor on Patreon to Download Appendices (.zip) &rarr;</a>'
+    admin_actions_html = (
+        f'<a class="top-btn primary" href="/api/patterns/{pid}/rd-paper.pdf" target="_blank">&#11015; Download Full Visual R&amp;D Paper (.pdf)</a>\n'
+        f'<button class="top-btn" type="button" onclick="window.print()" style="background:#047857;color:#fff;border-color:#047857;font-weight:700;">&#128424; Print / Save Full Visual PDF</button>\n'
+        f'<a class="top-btn" href="/api/patterns/{pid}/appendices.zip" style="background:#0f172a;color:#fff;border-color:#0f172a;">&#128230; Download Appendices (.zip)</a>'
+    )
+    appendices_btn_html = f'<a class="top-btn" href="/api/patterns/{pid}/appendices.zip" style="background:#0f172a;color:#fff;border-color:#0f172a;font-weight:700;padding:8px 16px;">&#128230; Download Technical Appendices (.zip)</a>'
+
+    competitiveness_html = ""
+    competitiveness_context = report.get("competitiveness_context")
+    if isinstance(competitiveness_context, dict):
+        from .gci_index import render_competitiveness_html
+
+        competitiveness_html = render_competitiveness_html(competitiveness_context)
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -2162,7 +3440,7 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+{'<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>' if has_mermaid_diagram else ''}
 <style>{_PAPER_CSS}</style></head><body>
 <div class="wrap">
   <!-- SECTION 1: FRONT MATTER -->
@@ -2173,14 +3451,15 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
         <h1>{e(str(report.get('paper_title') or ''))}</h1>
         <div class="top-actions">
           {admin_actions_html}
-          <a class="top-btn" href="#theoretical-engineering-section" style="background:#fef3c7;color:#92400e;border-color:#fde68a;font-weight:700;">⚙️ Engineer in Theory</a>
-          <a class="top-btn" href="#hypothesisDecisionStamp" style="background:#ecfdf5;color:#065f46;border-color:#34d399;font-weight:700;">⚖️ Hypothesis Decision Stamp</a>
-          <a class="top-btn" href="#automatedHypothesisInvariant" style="background:#f0fdf4;color:#065f46;border-color:#86efac;font-weight:700;">⚡ Invariant (HY = 1)</a>
+          {workbench_nav_btn_html}
+          <a class="top-btn" href="#hypothesisDecisionStamp" style="background:#f1f5f9;color:#334155;border-color:#cbd5e1;font-weight:700;">Hypothesis Test Status</a>
+          <a class="top-btn" href="#automatedHypothesisInvariant" style="background:#fff7ed;color:#9a3412;border-color:#fdba74;font-weight:700;">Evidence Status</a>
           <a class="top-btn" href="#section-2-benefits">&#128161; Jump to Benefits (Section 2)</a>
-          <a class="top-btn" href="#section-5-matrix">&#128202; Jump to Assessment Matrix (Section 5)</a>
-          <a class="top-btn" href="#recommended-solutions">&#128161; Jump to Recommended Solutions</a>
-          <a class="top-btn" href="#graphs-section">&#128200; Jump to Graphs &amp; Simulator (Section 7)</a>
-          <a class="top-btn" href="#bib-section">&#128218; Jump to Citations ({len(bib)})</a>
+          <a class="top-btn" href="#section-5-matrix">&#128202; Assessment Matrix (Section 5)</a>
+          <a class="top-btn" href="#pestel-section">Global PESTEL (Section {REPORT_SECTION_ORDER['pestel']})</a>
+          <a class="top-btn" href="#recommended-solutions">Recommendations (Section {REPORT_SECTION_ORDER['recommendations']})</a>
+          <a class="top-btn" href="#graphs-section">Graphs &amp; Simulator (Section {REPORT_SECTION_ORDER['analytics']})</a>
+          <a class="top-btn" href="#bib-section">References (Section {REPORT_SECTION_ORDER['references']}: {len(bib)})</a>
           <a class="top-btn" href="/ui/patterns">&larr; Back to New Pattern Discovery</a>
         </div>
       </div>
@@ -2194,6 +3473,10 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
     <h4 class="subsec">1.2 Abstract ({abs_words} words) <span class="ind-tag">Indicator 2/15 &#10003;</span></h4>
     <p class="abstract">{e(abstract_text)}</p>
 
+    <div style="margin-top:14px;padding:12px 16px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;color:#7c2d12;font-size:12.5px;line-height:1.55;">
+      <b>Research-status notice:</b> Indicator completion means report sections were populated; it does not mean the research was independently validated. The assessment matrix is heuristic. Source records are not claim-level citations, and no open problem is considered solved without a verifiable proof or reproducible evidence.
+    </div>
+
     <h4 class="subsec">1.3 Technical Keywords ({len(keywords)}) <span class="ind-tag">Indicator 3/15 &#10003;</span></h4>
     <div class="kw-list">{kw_pills}</div>
 
@@ -2204,8 +3487,8 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
   <section class="card" id="section-2-benefits" style="border-top:4px solid #10b981;">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;">
       <div>
-        <h3 class="sec" style="margin:0;">2. Benefits of Challenging In-Depth Analysis</h3>
-        <p class="body" style="font-size:13px;color:#475569;margin-top:4px;">Validated systemic benefits, cross-domain breakthroughs, and transformative societal outcomes established through rigorous multi-agent pattern synthesis.</p>
+        <h3 class="sec" style="margin:0;">{REPORT_SECTION_ORDER['benefits']}. Benefits of Challenging In-Depth Analysis</h3>
+        <p class="body" style="font-size:13px;color:#475569;margin-top:4px;">Potential benefits recorded in the source pattern. These claims are not independently validated by this report.</p>
       </div>
       <span class="ind-tag" style="background:#ecfdf5;color:#065f46;border-color:#a7f3d0;">Indicator 6/15 &#10003; Documented Benefits</span>
     </div>
@@ -2217,45 +3500,42 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
 
   <!-- SECTION 3: INTRODUCTION & THEORETICAL FRAMEWORK -->
   <section class="card">
-    <h3 class="sec">3. Introduction &amp; Theoretical Framework</h3>
+    <h3 class="sec">{REPORT_SECTION_ORDER['introduction']}. Introduction &amp; Theoretical Framework</h3>
 
-    <h4 class="subsec">3.1 Problem Statement &amp; Hypothesis Formulation <span class="ind-tag">Indicator 4/15 &#10003;</span></h4>
-    <div class="hyp-box"><b>Formal Hypothesis Formulation:</b> {hyp_html}</div>
+    <h4 class="subsec">3.1 Recorded Claim &amp; Research Question <span class="ind-tag">Indicator 4/15 &#10003;</span></h4>
+    <div class="hyp-box"><b>Recorded claim (not independently verified):</b> {hyp_html}</div>
     <p class="body">{problem_html}</p>
 
-    <h4 class="subsec">3.2 Background / Literature Review &amp; Historical Context (with Linked Inline Citations) <span class="ind-tag">Indicator 5/15 &#10003;</span></h4>
+    <h4 class="subsec">3.2 Background / Literature Review &amp; Historical Context <span class="ind-tag">Indicator 5/15 &#10003;</span></h4>
     <p class="body">{lit_html}</p>
-    <div class="cite-keys">
-      <span style="font-size:11px;color:#475569;text-transform:uppercase;letter-spacing:1px;font-weight:700;">Linked Inline Citations ({len(bib)} APA 7th Sources):</span>
-      {cite_keys or '<span style="font-size:12px;color:#64748b;">[1]</span>'}
-    </div>
 
-    <h4 class="subsec">3.3 Specific, Measurable R&amp;D Objectives</h4>
+    <h4 class="subsec">3.3 Proposed, Measurable R&amp;D Objectives</h4>
     <div class="label">Measurable Objectives</div>
     <ul class="benefits">{objectives_html or '<li>None recorded.</li>'}</ul>
   </section>
 
   <!-- SECTION 4: METHODOLOGY & SYSTEM DESIGN -->
   <section class="card">
-    <h3 class="sec">4. Methodology &amp; System Design</h3>
+    <h3 class="sec">{REPORT_SECTION_ORDER['methodology']}. Methodology &amp; System Design</h3>
 
-    <h4 class="subsec">4.1 System Architecture / Conceptual Design <span class="ind-tag">Indicator 7/15 &#10003;</span></h4>
+    <h4 class="subsec">4.1 Cited System Architecture / Proposed Workflow <span class="ind-tag">Indicator 7/15 &#10003;</span></h4>
+    <p class="body">Uncited architecture claims are withheld; any displayed fallback workflow is proposed and is not evidence of an implemented system.</p>
     <div class="arch-flow">{arch_flow_html}</div>
     <p class="body">{arch_html}</p>
 
     <h4 class="subsec">4.2 Technical Specifications <span class="ind-tag">Indicator 8/15 &#10003;</span></h4>
     <p class="body">{specs_html}</p>
 
-    <h4 class="subsec">4.3 Development / Implementation Process &amp; Mathematical Formalism <span class="ind-tag">Indicator 9/15 &#10003;</span></h4>
+    <h4 class="subsec">4.3 Proposed Implementation / Validation Methodology &amp; Mathematical Formalism <span class="ind-tag">Indicator 9/15 &#10003;</span></h4>
     {impl_html}
-    <div class="label">Mathematical Formalism &mdash; Assessment Matrix Evaluation</div>
+    <div class="label">Generic Sentinari Rubric Equations &mdash; Not a problem-specific proof</div>
     <div class="katexbox" data-latex="{e(formalism)}"></div>
     <div class="katexbox" data-latex="{e(computed)}"></div>
   </section>
 
   <!-- SECTION 5: THEORETICAL TESTING, RESULTS & COMPREHENSIVE ASSESSMENT MATRIX -->
   <section class="card" id="section-5-matrix" style="border-top:4px solid #4f46e5;">
-    <h3 class="sec">5. Theoretical Testing, Results &amp; Comprehensive Assessment Matrix Evaluation</h3>
+    <h3 class="sec">{REPORT_SECTION_ORDER['assessment']}. Research Status &amp; Assessment Matrix</h3>
 
     <h4 class="subsec">5.1 Experimental Setup / Testbed <span class="ind-tag">Indicator 10/15 &#10003;</span></h4>
     <p class="body">{setup_html}</p>
@@ -2303,18 +3583,18 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
       <tbody>{calc_rows}</tbody>
     </table>
     <p class="body" style="font-size:12.5px;color:#64748b;">NSIS (Net Sustainable Impact Score) = <b>{nsis:.4f}</b> &middot;
-    SD<sub>i</sub>(%) values are normalised against NSIS and sum to 100%. Level bands are evaluated against the document's 0&ndash;100% sustainability capacity S<sub>i</sub>(x). All visual graphs (Systemic Sustainability Matrix bars, Coupled Bell-Curve Simulator, and Operating vs. Target Profile) are consolidated in <a href="#graphs-section" style="color:#4f46e5;font-weight:700;">Section 7 at the bottom of this paper</a>.</p>
+    SD<sub>i</sub>(%) values are normalised against NSIS and sum to 100%. Level bands are evaluated against the document's 0&ndash;100% sustainability capacity S<sub>i</sub>(x). All visual graphs (Systemic Sustainability Matrix bars, Coupled Bell-Curve Simulator, and Operating vs. Target Profile) are consolidated in <a href="#graphs-section" style="color:#4f46e5;font-weight:700;">Section 9 at the bottom of this paper</a>.</p>
 
     <!-- CLEAN MEASURED DIMENSION LEVEL CONTRIBUTIONS (REPLACES OLD BLACK MONOSPACE BOX) -->
     {measured_html}
 
-    <h4 class="subsec" style="margin-top:22px;">5.2b Empirical Economic Statistics &amp; Quantitative Indicators <span class="ind-tag">Empirical Data &#10003;</span></h4>
-    <p class="body">To bridge theoretical pattern discovery with empirical policy, commercial reality, and institutional funding criteria, key macroeconomic, fiscal, and institutional indicators were modeled across the operational lifecycle. The table below outlines baseline performance versus the coupled intervention scenario, including projected value yield from supplementary R&amp;D:</p>
-    <div class="label" style="font-weight:800;color:#0f172a;margin-top:16px;margin-bottom:8px;font-size:13px;letter-spacing:0.5px;text-transform:uppercase;">📐 Key Calculations &amp; Macroeconomic Yield Governing Equations</div>
+    <h4 class="subsec" style="margin-top:22px;">5.2b Illustrative Rubric-Based Scenarios <span class="ind-tag">Not empirical results</span></h4>
+    <p class="body">These values are generated from the assessment rubric to illustrate possible scenarios. They are not measurements, forecasts, or findings from the uploaded datasets. The table does not report statistical significance; validate any scenario against relevant, documented observations before drawing conclusions.</p>
+    <div class="label" style="font-weight:800;color:#0f172a;margin-top:16px;margin-bottom:8px;font-size:13px;letter-spacing:0.5px;text-transform:uppercase;">Illustrative Scenario Formulas (not validated models)</div>
     <div class="katexbox" data-latex="\\mathbf{{\\Delta Y_{{R\\&D}}}} = \\min\\!\\left(96.0\\%, \\; \\max\\left(24.0\\%, \\; 4.2 \\cdot \\mathbf{{x_{{Knowledge}}}} + 3.8 \\cdot \\mathbf{{x_{{Scientific}}}} + 0.35 \\cdot (100 - \\mathbf{{SD_{{Risk}}}})\\right)\\right)"></div>
     <div class="katexbox" data-latex="\\mathbf{{BCR_{{Target}}}} = \\min\\!\\left(7.8, \\; \\max(2.2, \\; 1.25 + 4.6 \\cdot \\mathbf{{NSIS}})\\right) : 1 \\qquad \\mathbf{{Eff_{{Target}}}} = \\min\\!\\left(96.5\\%, \\; \\mathbf{{Eff_{{Base}}}} + 0.44 \\cdot \\mathbf{{\\Delta Y_{{R\\&D}}}}\\right)"></div>
     <table class="calc">
-      <thead><tr><th>Economic / Statistical Metric</th><th>Baseline (Status Quo)</th><th>Coupled Intervention</th><th>Projected Delta / Lift</th><th>Significance</th><th>Socio-Economic Impact</th></tr></thead>
+      <thead><tr><th>Illustrative Metric</th><th>Scenario Baseline</th><th>Scenario Target</th><th>Formula-Derived Difference</th><th>Test Status</th><th>Potential Interpretation (unvalidated)</th></tr></thead>
       <tbody>{econ_rows}</tbody>
     </table>
 
@@ -2324,147 +3604,105 @@ def render_rd_report_html(report: dict[str, Any], is_admin: bool = False) -> str
     <!-- 5.2d OFFICIAL 7-D ASSESSMENT MATRIX HYPOTHESIS DECISION STAMP -->
     {hypothesis_stamp_html}
 
-    <h4 class="subsec" style="margin-top:22px;">5.3 Discussion &amp; Benchmark Comparison <span class="ind-tag">Indicator 12/15 &#10003;</span></h4>
+    <h4 class="subsec" style="margin-top:22px;">5.3 Discussion <span class="ind-tag">Indicator 12/15 &#10003;</span></h4>
     <p class="body">{disc_html}</p>
+
   </section>
 
-  <!-- SECTION 6: IMPLEMENTATION VIABILITY, ECONOMICS & RECOMMENDED SOLUTIONS -->
+  <!-- SECTION 6: GLOBAL PESTEL ANALYSIS -->
+  <section class="card" id="pestel-section" style="border-top:4px solid #0d9488;">
+    <h3 class="sec">{REPORT_SECTION_ORDER['pestel']}. Global PESTEL Analysis</h3>
+    <p class="body">This assessment is global-first. Geographic applicability is distinguished from global evidence; unsupported country-level assumptions are excluded.</p>
+    <h4 class="subsec pestel-dimension">6.3 PESTEL Dimensions</h4>
+    {pestel_html}
+  </section>
+
+  <!-- SECTION 7: EVIDENCE-BASED RECOMMENDATIONS -->
+  <section class="card" id="recommended-solutions" style="border-top:4px solid #4f46e5;">
+    <h3 class="sec">{REPORT_SECTION_ORDER['recommendations']}. Evidence-Based Recommendations</h3>
+    <p class="body">Recommendations weigh supporting, qualifying and contradictory evidence. Each recommendation should identify its rationale, evidence limits and practical implications; no intervention is presented as proven unless the cited research establishes it.</p>
+    <div class="rec-list" style="margin-top:8px;">{rec_sol_html}</div>
+  </section>
+
+  <!-- SECTION 8: CONCLUSIONS & NEXT STEPS -->
   <section class="card">
-    <h3 class="sec">6. Implementation Viability, Economics &amp; Recommended Solutions</h3>
+    <h3 class="sec">{REPORT_SECTION_ORDER['conclusions']}. Conclusions &amp; Next Steps</h3>
 
-    <h4 class="subsec">6.1 Deployment Prerequisites &amp; Organizational Viability <span class="ind-tag">Indicator 13/15 &#10003;</span></h4>
-    <p class="body">{viab_html}</p>
+    <h4 class="subsec">8.1 Conclusion &amp; Thesis Evaluation <span class="ind-tag">Indicator 13/15 &#10003;</span></h4>
+    {viab_html}
 
-    <h4 class="subsec">6.2 Future Scope &amp; Extension Trajectories <span class="ind-tag">Indicator 14/15 &#10003;</span></h4>
+    <h4 class="subsec">8.2 Proposed Future Validation Methodology <span class="ind-tag">Indicator 14/15 &#10003;</span></h4>
     <p class="body">{future_html}</p>
 
-    <h4 class="subsec">6.3 Appendices (Extended Data, Formal Proofs &amp; Technical Telemetry)</h4>
-    <ul class="benefits">{appendices_html or '<li>No extended appendices attached.</li>'}</ul>
+    <h4 class="subsec">8.3 Appendices (Recorded Evidence Excerpts)</h4>
+    <ul class="appendix-list">{appendices_html or '<li>No extended appendices attached.</li>'}</ul>
     <div style="margin-top:14px;padding:14px 18px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
       <div>
         <div style="font-weight:700;font-size:13.5px;color:#0f172a;">Complete Technical Appendices Archive (.zip)</div>
-        <div style="font-size:12px;color:#64748b;margin-top:2px;">Includes LaTeX mathematical proofs (Appendix A), instantiated parameters JSON (Appendix B), raw evidence excerpts (Appendix C), macroeconomic telemetry (Appendix D), and SHA-256 verification manifest.</div>
+        <div style="font-size:12px;color:#64748b;margin-top:2px;">Includes recorded source excerpts when available. The archive does not contain a verified mathematical proof or independent validation.</div>
       </div>
       {appendices_btn_html}
     </div>
 
-    <h4 class="subsec" id="recommended-solutions" style="margin-top:18px;">6.4 Recommended Solutions &mdash; Synthesis of Literature Review &amp; Discussion</h4>
-    <div class="rec-list" style="margin-top:8px;">{rec_sol_html}</div>
   </section>
 
-  <!-- SECTION 7: CONSOLIDATED VISUAL ANALYTICS & ASSESSMENT MATRIX GRAPHS -->
+  <!-- SECTION 9: CONSOLIDATED VISUAL ANALYTICS & ASSESSMENT MATRIX GRAPHS -->
   <section class="card" id="graphs-section" style="border-top:4px solid #0891b2;">
-    <h3 class="sec">7. Consolidated Visual Analytics &amp; Assessment Matrix Graphs</h3>
+    <h3 class="sec">{REPORT_SECTION_ORDER['analytics']}. Consolidated Visual Analytics &amp; Assessment Matrix Graphs</h3>
     <p class="body" style="font-size:13px;color:#475569;">All quantitative R&amp;D figures and Assessment Matrix visualizations for <b>{e(str(report.get('pattern_title') or report.get('paper_title') or ''))}</b> are consolidated below for side-by-side inspection.</p>
 
     <div class="graphs-grid">
       <div class="graph-panel">
-        <h4 class="subsec" style="margin-top:0;">Figure 7.1 &mdash; Systemic Sustainability Matrix Assessment (Normalized SD<sub>i</sub>% Share &amp; Level Band)</h4>
+        <h4 class="subsec" style="margin-top:0;">Figure 9.1 &mdash; Systemic Sustainability Matrix Assessment (Normalized SD<sub>i</sub>% Share &amp; Level Band)</h4>
         <div>{sd_rows}</div>
       </div>
 
       <div class="graph-panel">
-        <h4 class="subsec" style="margin-top:0;">Figure 7.2 &mdash; Coupled Bell-Curve Simulator (Net Envelope vs. Interdependence Rules)</h4>
+        <h4 class="subsec" style="margin-top:0;">Figure 9.2 &mdash; Coupled Bell-Curve Simulator (Net Envelope vs. Interdependence Rules)</h4>
         <canvas id="bellCurveChart" width="450" height="260"></canvas>
       </div>
 
       <div class="graph-panel" style="grid-column: 1 / -1;">
-        <h4 class="subsec" style="margin-top:0;">Figure 7.3 &mdash; Measured Operating Level (x<sub>i</sub>) vs. Dynamic Optimal Center (&mu;<sub>i</sub>) Profile</h4>
+        <h4 class="subsec" style="margin-top:0;">Figure 9.3 &mdash; Rubric Operating-Level Profile (not measured research data)</h4>
         <canvas id="operatingProfileChart" width="920" height="240"></canvas>
       </div>
     </div>
 
-    <!-- OFFICIAL HYPOTHESIS DECISION & STATISTICAL ATTESTATION SUMMARY -->
+    <!-- RESEARCH STATUS SUMMARY -->
     <div style="margin-top:20px;padding:16px 20px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
       <div>
         <div style="font-weight:800;font-size:14px;color:#0f172a;display:flex;align-items:center;gap:6px;">
-          <span>⚖️</span> <span>Official Hypothesis Decision &amp; Statistical Attestation</span>
+          <span>Research status</span>
         </div>
         <div style="font-size:12px;color:#475569;margin-top:3px;">
-          Evaluated against the 7-Dimensional Assessment Matrix with formal sorted array invariant and cryptographic attestation.
+          No statistical test, formal proof review, or independent attestation has been performed by this report generator.
         </div>
       </div>
       <a href="#hypothesisDecisionStamp" style="background:#059669;color:#ffffff;padding:8px 16px;border-radius:8px;font-size:12.5px;font-weight:700;text-decoration:none;box-shadow:0 2px 6px rgba(5,150,105,0.25);">
-        &uarr; View Official Hypothesis Stamp in Section 5.2
+        &uarr; View Hypothesis Test Status
       </a>
     </div>
   </section>
 
-  <!-- COMPREHENSIVE BIBLIOGRAPHY (WORKS CITED) -->
+  <!-- SECTION 10: COMPREHENSIVE BIBLIOGRAPHY (WORKS CITED) -->
   <section class="card" id="bib-section">
-    <h3 class="sec">References &mdash; Comprehensive Bibliography (APA 7th Edition Works Cited) <span class="ind-tag">Indicator 15/15 &#10003;</span></h3>
-    <p class="body" style="font-size:13px;color:#475569;">Comprehensive APA 7th Edition academic literature and official dataset citations supporting all empirical findings, literature reviews, and cross-domain pattern extractions in this paper.</p>
+    <h3 class="sec">{REPORT_SECTION_ORDER['references']}. References</h3>
+    <p class="body" style="font-size:13px;color:#475569;">Only sources assessed as relevant to the thesis are listed. Each reference should be checked against the cited source and supporting evidence.</p>
     <div style="border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;margin-top:10px;">
       <button class="bib-toggle" type="button" onclick="const p=document.getElementById('bibBody');p.hidden=!p.hidden;this.querySelector('.t').textContent=p.hidden?'\\u25B2':'\\u25BC'">
-        <span>&#128218; Comprehensive Bibliography ({len(bib)} Cited Dataset &amp; Literature Sources)</span><span class="t">&#9660;</span>
+        <span>&#128218; {len(bib)} cited source(s)</span><span class="t">&#9660;</span>
       </button>
       <div id="bibBody">{bib_rows}</div>
     </div>
   </section>
 
-  <!-- THEORETICAL ENGINEERING WORKBENCH: "ENGINEER THIS SYSTEM IN THEORY" -->
-  <section class="card" id="theoretical-engineering-section" style="border-top:4px solid #f59e0b;">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">
-      <div>
-        <h3 class="sec" style="margin:0;">⚙️ Theoretical Engineering Workbench: "Engineer this System in Theory"</h3>
-        <p class="body" style="font-size:13px;color:#475569;margin-top:4px;">A controlled sandbox trial executing the 10-Step Generic Engineering Process (from <code>GENERIC ENGINEERING PROCESS.docx</code>) using Gemma to evaluate theoretical feasibility and generate an executable prototype simulation.</p>
-      </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span class="ind-tag" style="background:#fffbeb;color:#92400e;border-color:#fde68a;font-weight:700;">🧪 Engineering Sandbox Trial</span>
-      </div>
-    </div>
-
-    <div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
-      <button type="button" class="top-btn" onclick="runEngineeringTrial()" style="background:#0f172a;color:#fff;font-weight:700;border:none;cursor:pointer;padding:8px 16px;">⚙️ Run Theoretical Engineering Trial with Gemma</button>
-      <a class="top-btn" href="/api/patterns/{pid}/theoretical-engineering/download-prototype" download="pattern_{pid}_prototype_sim.py" onclick="downloadPrototypeFile(); return false;" style="background:#4338ca;color:#fff;border-color:#4338ca;font-weight:700;padding:8px 16px;cursor:pointer;">📥 Download Prototype Code (.py)</a>
-      <a class="top-btn" href="/api/patterns/{pid}/theoretical-engineering/download-matlab" download="pattern_{pid}_sim_model.m" onclick="downloadMatlabFile(); return false;" style="background:#0284c7;color:#fff;border-color:#0284c7;font-weight:700;padding:8px 16px;cursor:pointer;">📐 Download MATLAB Model (.m)</a>
-      <button type="button" class="top-btn" onclick="copyPrototypeCode()" style="background:#f8fafc;color:#1e293b;border:1px solid #cbd5e1;cursor:pointer;padding:8px 16px;">📋 Copy Python Code</button>
-      <button type="button" class="top-btn" onclick="copyMatlabCode()" style="background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;cursor:pointer;padding:8px 16px;font-weight:600;">📐 Copy MATLAB Code</button>
-      <span id="engTrialSpinner" style="display:none;font-size:12px;color:#b45309;font-weight:600;">🔄 Gemma is synthesizing 10-Step Engineering Blueprint...</span>
-    </div>
-
-    <!-- MATLAB Installation & Environment Notice -->
-    <div style="margin-top:10px;font-size:12px;color:#334155;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:9px 14px;display:flex;align-items:flex-start;gap:10px;">
-      <span style="font-size:16px;line-height:1;">ℹ️</span>
-      <div>
-        <b>MATLAB® Runtime Notice:</b> Executing exported <code>.m</code> simulation models requires a local installation of <span class="eng-tag" data-term="MATLAB" data-tooltip="High-performance numerical computing environment and programming language developed by MathWorks.">MATLAB®</span> (R2024a/R2024b/R2026 or compatible) or the free <span class="eng-tag" data-term="MATLAB Runtime" data-tooltip="Standalone shared libraries enabling execution of MATLAB code without an active MATLAB license.">MATLAB Runtime</span>, which is <b>not included</b> with Sentinari. The exported <code>.m</code> file can also be inspected and reviewed in VS Code or any text editor.
-      </div>
-    </div>
-
-    <!-- 10-Step Generic Engineering Process Blueprint -->
-    <div style="margin-top:18px;">
-      {eng_diagram_html}
-      {eng_steps_html}
-    </div>
-
-    <!-- Authoritative Engineering Handbook & Formulas Registry -->
-    {handbook_registry_html}
-
-    <!-- Dual Simulation Code Box (Python & MATLAB) -->
-    <div class="code-box-wrap" style="margin-top:16px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;background:#1e293b;color:#f8fafc;padding:8px 14px;border-top-left-radius:10px;border-top-right-radius:10px;font-size:12px;font-family:Consolas,monospace;flex-wrap:wrap;gap:8px;">
-        <div style="display:flex;gap:6px;align-items:center;">
-          <button type="button" id="pyTabBtn" onclick="switchCodeTab('py')" style="background:#334155;color:#fff;border:none;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:11.5px;">🐍 draft_prototype_simulator.py</button>
-          <button type="button" id="mTabBtn" onclick="switchCodeTab('m')" style="background:transparent;color:#94a3b8;border:none;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:11.5px;">📐 pattern_{pid}_sim_model.m</button>
-        </div>
-        <div>
-          <button type="button" id="copyCurrentCodeBtn" onclick="copyActiveCode()" style="background:#0f172a;color:#38bdf8;border:1px solid #334155;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:11px;font-weight:600;">📋 Copy Code</button>
-        </div>
-      </div>
-      <div id="pyCodeContainer">
-        <pre id="prototypeCodeBlock" style="margin:0;background:#0f172a;color:#a5f3fc;padding:16px;border-bottom-left-radius:10px;border-bottom-right-radius:10px;font-family:Consolas,monospace;font-size:11.5px;line-height:1.6;overflow-x:auto;max-height:420px;">{e(eng_prototype_code)}</pre>
-      </div>
-      <div id="mCodeContainer" style="display:none;">
-        <pre id="matlabCodeBlock" style="margin:0;background:#0f172a;color:#fed7aa;padding:16px;border-bottom-left-radius:10px;border-bottom-right-radius:10px;font-family:Consolas,monospace;font-size:11.5px;line-height:1.6;overflow-x:auto;max-height:420px;">{e(eng_matlab_code)}</pre>
-      </div>
-    </div>
-  </section>
+  {workbench_section_html}
 
   <!-- AUTHORSHIP & INSTITUTIONAL ATTESTATION -->
   <section class="card" style="border-top:2px solid #cbd5e1;text-align:center;padding:20px 24px;">
     <div class="authorship">Conceived, Researched &amp; Engineered by Dr. Pierre C. Wepener</div>
     <div class="affiliation">Inspirari Research Initiative &middot; Sentinari Sovereign Intelligence Architecture</div>
-    <div class="attestation">Peer-Review Certified &middot; Cryptographically Sealed (SHA-256) &middot; Academic Archival Standard</div>
+    <div class="attestation">AI-generated research draft &middot; Not peer reviewed or independently verified</div>
   </section>
 
   <!-- EXPERT MODERATION & VERIFICATION NOTICE -->
@@ -2527,7 +3765,7 @@ window.addEventListener('DOMContentLoaded', () => {{
         labels: data.dimensions || [],
         datasets: [
           {{
-            label: 'Measured Operating Level (x_i)',
+            label: 'Rubric-Assigned Operating Level (x_i)',
             data: data.x_levels || [],
             backgroundColor: '#4f46e5'
           }},
@@ -2571,101 +3809,41 @@ window.addEventListener('DOMContentLoaded', () => {{
 }});
 </script>
 
-<!-- DRM Protection & Architect Unlock Modal -->
-<div id="drmToast" style="position:fixed;bottom:24px;right:24px;background:#0f172a;color:#fff;padding:14px 20px;border-radius:10px;box-shadow:0 10px 25px rgba(0,0,0,0.3);font-size:13px;z-index:99999;display:none;align-items:center;gap:12px;border:1px solid #334155;">
-  <span>&#128274; <b>Sovereign DRM Notice:</b> Document text selection, copy-pasting, and raw downloading are restricted to protect scientific integrity.</span>
-</div>
-
-<div id="architectUnlockModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(15,23,42,0.8);z-index:999999;backdrop-filter:blur(4px);align-items:center;justify-content:center;">
-  <div style="background:#fff;border-radius:16px;padding:28px 32px;max-width:440px;width:90%;box-shadow:0 20px 40px rgba(0,0,0,0.3);border:1px solid #cbd5e1;position:relative;">
-    <h3 style="margin-top:0;color:#0f172a;font-size:18px;">&#128273; Chief Architect DRM Unlock</h3>
-    <p style="font-size:13px;color:#475569;line-height:1.6;">Enter the Chief Architect Passkey (<code>wepener2026</code>) to unlock full unrestricted academic access, raw LaTeX proofs, and copy/paste capabilities.</p>
-    <div style="margin:16px 0;">
-      <input type="password" id="architectPasskeyInput" placeholder="Enter Chief Architect Passkey..." style="width:100%;box-sizing:border-box;padding:10px 14px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;outline:none;">
-      <div id="unlockErrorMsg" style="color:#dc2626;font-size:12px;margin-top:6px;display:none;">Invalid passkey. Access restricted.</div>
-    </div>
-    <div style="display:flex;justify-content:flex-end;gap:10px;">
-      <button type="button" onclick="closeArchitectUnlockModal()" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;padding:8px 16px;border-radius:8px;font-weight:600;cursor:pointer;">Cancel</button>
-      <button type="button" onclick="verifyArchitectPasskey()" style="background:#0f172a;color:#fff;border:none;padding:8px 18px;border-radius:8px;font-weight:700;cursor:pointer;">Unlock Full Access</button>
-    </div>
-  </div>
-</div>
+<script>
+function openBlenderAnimation() {{
+  fetch('/api/patterns/{pid}/cadquery/open-blender', {{ method: 'POST' }})
+    .then(r => r.json().then(data => ({{ ok: r.ok, data }})))
+    .then(result => {{
+      if (!result.ok) throw new Error(result.data.detail || 'Blender could not be opened');
+      alert('Blender opened with the generated animation.');
+    }})
+    .catch(err => alert(String(err)));
+}}
+function startCadQuery() {{
+  const status = document.getElementById('cadQueryStatus');
+  const downloads = document.getElementById('cadQueryDownloads');
+  if (status) status.textContent = 'Queued…';
+  fetch('/api/patterns/{pid}/cadquery/generate', {{ method: 'POST' }})
+    .then(r => r.json())
+    .then(() => pollCadQuery())
+    .catch(err => {{ if (status) status.textContent = 'Unable to start CAD generation: ' + err; }});
+}}
+function pollCadQuery() {{
+  const status = document.getElementById('cadQueryStatus');
+  const downloads = document.getElementById('cadQueryDownloads');
+  fetch('/api/patterns/{pid}/cadquery/status')
+    .then(r => r.json())
+    .then(data => {{
+      const state = data.job ? data.job.status : (data.ready ? 'completed' : 'not started');
+      if (status) status.textContent = state === 'completed' ? 'CAD package ready' : 'CAD generation: ' + state;
+      if (downloads && data.ready) downloads.style.display = 'block';
+      if (state === 'queued' || state === 'running') window.setTimeout(pollCadQuery, 1200);
+    }})
+    .catch(() => {{ if (status) status.textContent = 'CAD status unavailable'; }});
+}}
+</script>
 
 <script>
-function showDrmToast() {{
-  const toast = document.getElementById('drmToast');
-  if (toast) {{
-    toast.style.display = 'flex';
-    setTimeout(() => {{ toast.style.display = 'none'; }}, 3500);
-  }}
-}}
-
-function openArchitectUnlockModal() {{
-  const modal = document.getElementById('architectUnlockModal');
-  if (modal) {{
-    modal.style.display = 'flex';
-    document.getElementById('architectPasskeyInput').value = '';
-    document.getElementById('unlockErrorMsg').style.display = 'none';
-    document.getElementById('architectPasskeyInput').focus();
-  }}
-}}
-
-function closeArchitectUnlockModal() {{
-  const modal = document.getElementById('architectUnlockModal');
-  if (modal) modal.style.display = 'none';
-}}
-
-function verifyArchitectPasskey() {{
-  const input = document.getElementById('architectPasskeyInput').value.trim();
-  if (input === 'wepener2026') {{
-    localStorage.setItem('sentinari_drm_bypass', 'true');
-    localStorage.setItem('sentinari_user_email', 'wepener@inspirari.org');
-    sessionStorage.setItem('sentinari_drm_bypass', 'true');
-    document.cookie = "sentinari_architect_pass=wepener2026; path=/; max-age=315360000; SameSite=Lax";
-    document.cookie = "sentinari_architect_passkey=wepener2026; path=/; max-age=315360000; SameSite=Lax";
-    closeArchitectUnlockModal();
-    window.location.reload();
-  }} else {{
-    document.getElementById('unlockErrorMsg').style.display = 'block';
-  }}
-}}
-
-const isUserAdmin = {str(is_admin).lower()};
-const hasLocalBypass = localStorage.getItem('sentinari_drm_bypass') === 'true' || sessionStorage.getItem('sentinari_drm_bypass') === 'true';
-
-if (!isUserAdmin && !hasLocalBypass) {{
-  document.addEventListener('copy', (e) => {{
-    e.preventDefault();
-    showDrmToast();
-    return false;
-  }});
-
-  document.addEventListener('cut', (e) => {{
-    e.preventDefault();
-    showDrmToast();
-    return false;
-  }});
-
-  document.addEventListener('contextmenu', (e) => {{
-    e.preventDefault();
-    showDrmToast();
-    return false;
-  }});
-
-  document.addEventListener('keydown', (e) => {{
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C' || e.key === 'u' || e.key === 'U' || e.key === 's' || e.key === 'S' || e.key === 'p' || e.key === 'P')) {{
-      e.preventDefault();
-      showDrmToast();
-      return false;
-    }}
-    if (e.key === 'F12') {{
-      e.preventDefault();
-      showDrmToast();
-      return false;
-    }}
-  }});
-}}
-
 function runEngineeringTrial() {{
   const spinner = document.getElementById('engTrialSpinner');
   if (spinner) spinner.style.display = 'inline-block';
@@ -2690,57 +3868,74 @@ function switchCodeTab(tab) {{
   currentActiveTab = tab;
   const pyBox = document.getElementById('pyCodeContainer');
   const mBox = document.getElementById('mCodeContainer');
+  const cadBox = document.getElementById('cadCodeContainer');
   const pyTab = document.getElementById('pyTabBtn');
   const mTab = document.getElementById('mTabBtn');
-  if (tab === 'py') {{
-    if (pyBox) pyBox.style.display = 'block';
-    if (mBox) mBox.style.display = 'none';
-    if (pyTab) {{ pyTab.style.background = '#334155'; pyTab.style.color = '#fff'; }}
-    if (mTab) {{ mTab.style.background = 'transparent'; mTab.style.color = '#94a3b8'; }}
-  }} else {{
-    if (pyBox) pyBox.style.display = 'none';
-    if (mBox) mBox.style.display = 'block';
-    if (pyTab) {{ pyTab.style.background = 'transparent'; pyTab.style.color = '#94a3b8'; }}
-    if (mTab) {{ mTab.style.background = '#0284c7'; mTab.style.color = '#fff'; }}
-  }}
+  const cadTab = document.getElementById('cadTabBtn');
+  if (pyBox) pyBox.style.display = tab === 'py' ? 'block' : 'none';
+  if (mBox) mBox.style.display = tab === 'm' ? 'block' : 'none';
+  if (cadBox) cadBox.style.display = tab === 'cad' ? 'block' : 'none';
+  if (pyTab) {{ pyTab.style.background = tab === 'py' ? '#334155' : 'transparent'; pyTab.style.color = tab === 'py' ? '#fff' : '#94a3b8'; }}
+  if (mTab) {{ mTab.style.background = tab === 'm' ? '#0284c7' : 'transparent'; mTab.style.color = tab === 'm' ? '#fff' : '#94a3b8'; }}
+  if (cadTab) {{ cadTab.style.background = tab === 'cad' ? '#059669' : 'transparent'; cadTab.style.color = tab === 'cad' ? '#fff' : '#94a3b8'; }}
 }}
 
 function copyActiveCode() {{
   if (currentActiveTab === 'py') {{
     copyPrototypeCode();
-  }} else {{
+  }} else if (currentActiveTab === 'm') {{
     copyMatlabCode();
+  }} else {{
+    copyCadCode();
+  }}
+}}
+
+function copyCadCode() {{
+  const el = document.getElementById("cadCodeBlock");
+  if (el) {{
+    navigator.clipboard.writeText(el.textContent).then(() => {{
+      alert("Code copied to clipboard.");
+    }});
+  }}
+}}
+
+function downloadCadFile() {{
+  const el = document.getElementById('cadCodeBlock');
+  const code = el ? el.textContent : '';
+  if (!code) {{
+    window.location.href = '/api/patterns/{pid}/theoretical-engineering/download-cad';
+    return;
+  }}
+  try {{
+    const blob = new Blob([code], {{ type: 'application/x-openscad;charset=utf-8' }});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'pattern_{pid}_cad_model.scad';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    showDownloadToast('pattern_{pid}_cad_model.scad');
+  }} catch (err) {{
+    window.location.href = '/api/patterns/{pid}/theoretical-engineering/download-cad';
   }}
 }}
 
 function copyPrototypeCode() {{
-  const el = document.getElementById('prototypeCodeBlock');
+  const el = document.getElementById("prototypeCodeBlock");
   if (el) {{
-    const notice = 
-      "# ==========================================================================\n" +
-      "# PROPRIETARY & CONFIDENTIAL INTELLECTUAL PROPERTY\n" +
-      "# Conceived, Researched & Engineered by Dr. Pierre C. Wepener\n" +
-      "# University of Johannesburg | All Rights Reserved\n" +
-      "# Commercial extraction, unauthorized redistribution or scraping prohibited.\n" +
-      "# ==========================================================================\n\n";
-    navigator.clipboard.writeText(notice + el.textContent).then(() => {{
-      alert('🔒 Copyright Protected: Python Prototype copied to clipboard with Dr. Pierre C. Wepener IP Notice.');
+    navigator.clipboard.writeText(el.textContent).then(() => {{
+      alert("Code copied to clipboard.");
     }});
   }}
 }}
 
 function copyMatlabCode() {{
-  const el = document.getElementById('matlabCodeBlock');
+  const el = document.getElementById("matlabCodeBlock");
   if (el) {{
-    const notice = 
-      "% ==========================================================================\n" +
-      "% PROPRIETARY & CONFIDENTIAL INTELLECTUAL PROPERTY\n" +
-      "% Conceived, Researched & Engineered by Dr. Pierre C. Wepener\n" +
-      "% University of Johannesburg | All Rights Reserved\n" +
-      "% Commercial extraction, unauthorized redistribution or scraping prohibited.\n" +
-      "% ==========================================================================\n\n";
-    navigator.clipboard.writeText(notice + el.textContent).then(() => {{
-      alert('🔒 Copyright Protected: MATLAB Model copied to clipboard with Dr. Pierre C. Wepener IP Notice.');
+    navigator.clipboard.writeText(el.textContent).then(() => {{
+      alert("Code copied to clipboard.");
     }});
   }}
 }}
@@ -2792,30 +3987,9 @@ function downloadMatlabFile() {{
 }}
 
 function showDownloadToast(fname) {{
-  const toast = document.getElementById('drmToast');
-  if (toast) {{
-    toast.innerHTML = '<span>📥 <b>Download Initiated:</b> <code>' + fname + '</code> saved to your device. (Dr. Pierre C. Wepener IP Protected).</span>';
-    toast.style.background = '#065f46';
-    toast.style.borderColor = '#10b981';
-    toast.style.display = 'flex';
-    setTimeout(() => {{
-      toast.style.display = 'none';
-      toast.style.background = '#0f172a';
-      toast.style.borderColor = '#334155';
-    }}, 4500);
-  }}
+  // Downloads are unrestricted; no DRM overlay is shown.
 }}
 
-// Anti-Scraping Context Menu & Keydown Guard on Code Blocks
-document.addEventListener('DOMContentLoaded', () => {{
-  const blocks = document.querySelectorAll('#prototypeCodeBlock, #matlabCodeBlock, .eng-step-card');
-  blocks.forEach(b => {{
-    b.addEventListener('contextmenu', e => {{
-      e.preventDefault();
-      alert('🔒 Intellectual Property Notice: Right-click inspection is disabled on proprietary algorithms.');
-    }});
-  }});
-}});
 
 
 // Interactive Educational Pop-up Tag Manager
@@ -2884,20 +4058,20 @@ document.addEventListener('DOMContentLoaded', () => {{
 }})();
 
 </script>
+{competitiveness_html}
 </body></html>"""
 
 
 
 def generate_visual_pdf_from_html(report: dict[str, Any]) -> bytes | None:
-    """Generate high-resolution full visual PDF using local headless Chromium browser (Edge or Chrome).
-    Preserves all colors, KaTeX formulas, 7-Dimension Rubric table, Section 5.2c Invariant,
-    and the Official Hypothesis Decision Stamp.
-    """
+    """Generate the full visual PDF using local headless Chromium (Edge or Chrome)."""
     import subprocess
     import tempfile
     import os
     import logging
+    import time
 
+    pdf_started = time.perf_counter()
     edge_paths = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -2911,7 +4085,11 @@ def generate_visual_pdf_from_html(report: dict[str, Any]) -> bytes | None:
         return None
 
     try:
+        html_started = time.perf_counter()
         html = render_rd_report_html(report, is_admin=True)
+        logging.getLogger("sentinari.rd_paper").info(
+            "R&D HTML report rendering completed in %.2fs", time.perf_counter() - html_started
+        )
         with tempfile.TemporaryDirectory() as tmpdir:
             html_file = os.path.join(tmpdir, "report.html")
             pdf_file = os.path.join(tmpdir, "output.pdf")
@@ -2926,17 +4104,29 @@ def generate_visual_pdf_from_html(report: dict[str, Any]) -> bytes | None:
                 f"--print-to-pdf={pdf_file}",
                 file_url,
             ]
+            browser_started = time.perf_counter()
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=40)
+            logging.getLogger("sentinari.rd_paper").info(
+                "Headless browser PDF printing completed in %.2fs (exit=%s)",
+                time.perf_counter() - browser_started, res.returncode,
+            )
             if res.returncode == 0 and os.path.exists(pdf_file) and os.path.getsize(pdf_file) > 1000:
                 with open(pdf_file, "rb") as pf:
-                    return pf.read()
+                    result = pf.read()
+                logging.getLogger("sentinari.rd_paper").info(
+                    "R&D visual PDF pipeline completed in %.2fs", time.perf_counter() - pdf_started
+                )
+                return result
     except Exception as ex:
         logging.getLogger("sentinari.rd_paper").warning(f"Headless visual PDF generation failed: {ex}")
+    logging.getLogger("sentinari.rd_paper").info(
+        "R&D visual PDF pipeline fell back after %.2fs", time.perf_counter() - pdf_started
+    )
     return None
 
 
 def rd_report_pdf_bytes(report: dict[str, Any]) -> bytes:
-    """Render the unified 7-Section R&D Validation Paper to PDF bytes."""
+    """Render the unified 10-section R&D research paper to PDF bytes."""
     try:
         from .hypothesis_decision import evaluate_hypothesis_decision
         pdf_dec = evaluate_hypothesis_decision(report)
@@ -2958,7 +4148,73 @@ def rd_report_pdf_bytes(report: dict[str, Any]) -> bytes:
     meth = report.get("methodology_design") or {}
     test_ev = report.get("testing_evaluation") or {}
     back = report.get("back_matter") or {}
-    bib = report.get("bibliography") or back.get("references") or []
+    source_evals_pdf = _source_evaluations(intro)
+    bib = _relevant_bibliography(
+        report.get("bibliography") or back.get("references") or [],
+        source_evals_pdf,
+        str(test_ev.get("discussion") or ""),
+    )
+    bib_citation_nums_pdf = _bibliography_citation_nums(bib)
+    relevant_nums_pdf = _relevant_source_nums(source_evals_pdf) & bib_citation_nums_pdf
+    assessed_supporting_nums_pdf = _supporting_source_nums(source_evals_pdf)
+    supporting_nums_pdf = assessed_supporting_nums_pdf & bib_citation_nums_pdf
+    assessed_constructive_nums_pdf = _constructive_source_nums(source_evals_pdf)
+    constructive_nums_pdf = assessed_constructive_nums_pdf & bib_citation_nums_pdf
+    abstract_pdf = _evidence_scoped_prose(
+        str(report.get("abstract") or fm.get("abstract") or ""),
+        relevant_nums_pdf,
+        _narrative_gap_fallback("abstract", relevant_nums_pdf),
+    )
+    hypothesis_pdf = _evidence_scoped_prose(
+        str(report.get("hypothesis_formulation") or report.get("pattern_statement") or ""),
+        supporting_nums_pdf,
+        _narrative_gap_fallback("thesis", relevant_nums_pdf),
+    )
+    problem_pdf = _evidence_scoped_prose(
+        str(intro.get("problem_statement") or ""),
+        supporting_nums_pdf,
+        _narrative_gap_fallback("problem statement", relevant_nums_pdf),
+    )
+    literature_pdf = _evidence_scoped_prose(
+        str(intro.get("literature_review") or ""),
+        relevant_nums_pdf,
+        _narrative_gap_fallback("literature review", relevant_nums_pdf),
+    )
+    objectives_pdf = _evidence_scoped_prose(
+        "\n\n".join(str(item) for item in (intro.get("objectives") or [])),
+        supporting_nums_pdf,
+        _narrative_gap_fallback("objectives", relevant_nums_pdf),
+    )
+    architecture_pdf = _evidence_scoped_prose(
+        str(meth.get("system_architecture") or ""),
+        supporting_nums_pdf,
+        _narrative_gap_fallback("system architecture", relevant_nums_pdf),
+    )
+    specifications_pdf = _evidence_scoped_prose(
+        str(meth.get("technical_specifications") or ""),
+        supporting_nums_pdf,
+        _narrative_gap_fallback("technical specifications", relevant_nums_pdf),
+    )
+    implementation_pdf = _evidence_scoped_prose(
+        str(meth.get("implementation_process") or ""),
+        supporting_nums_pdf,
+        _narrative_gap_fallback("implementation", relevant_nums_pdf),
+    )
+    setup_pdf = _evidence_scoped_prose(
+        str(test_ev.get("experimental_setup") or ""),
+        supporting_nums_pdf,
+        _narrative_gap_fallback("setup", relevant_nums_pdf),
+    )
+    results_pdf = _evidence_scoped_prose(
+        str(test_ev.get("data_analysis_results") or ""),
+        supporting_nums_pdf,
+        _narrative_gap_fallback("results", relevant_nums_pdf),
+    )
+    future_pdf = _evidence_scoped_prose(
+        str(back.get("future_scope") or ""),
+        supporting_nums_pdf,
+        _narrative_gap_fallback("future scope", relevant_nums_pdf),
+    )
     ev = report.get("matrix_evaluation") or {}
     sd = report.get("matrix_scores") or {}
     rec_sol_raw = str(
@@ -2971,9 +4227,26 @@ def rd_report_pdf_bytes(report: dict[str, Any]) -> bytes:
         or "not possible to render any recommendations" in rec_sol_raw.lower()
         or "further analysis and in-depth study" in rec_sol_raw.lower()
     ):
+        pdf_fields = (report.get("_meta") or {}).get("fields") or []
+        pdf_field_pretty = ", ".join(str(f).replace("-", " ").title() for f in pdf_fields) or "Interdisciplinary"
         rec_sol_raw = _generate_substantive_recommended_solutions(
-            report.get("pattern") or {}, field_pretty, str(intro.get("problem_statement") or ""), str(intro.get("literature_review") or ""), bib, ev
+            report.get("pattern") or {}, pdf_field_pretty, str(intro.get("problem_statement") or ""), str(intro.get("literature_review") or ""), bib, ev
         )
+    rec_sol_raw = _evidence_scoped_prose(
+        rec_sol_raw,
+        relevant_nums_pdf,
+        _report_evidence_gap_fallback(
+            "recommendation",
+            relevant_nums_pdf,
+            assessed_supporting_nums_pdf,
+        ),
+    )
+    pestel_pdf = _evidence_scoped_prose(
+        str(back.get("pestel_analysis") or report.get("pestel_analysis") or ""),
+        relevant_nums_pdf,
+        "No relevant cited evidence is available for a defensible global PESTEL assessment.",
+    )
+
 
     s_scores_dict = ev.get("s_scores") or {}
     bands = {
@@ -2988,69 +4261,74 @@ def rd_report_pdf_bytes(report: dict[str, Any]) -> bytes:
         raw_b = str((report.get("pattern") or {}).get("benefits") or "")
         if raw_b:
             documented_benefits = [line.strip().lstrip("-• 0123456789.") for line in re.split(r"\n+|\d+\.\s", raw_b) if len(line.strip()) > 15]
-    if not documented_benefits:
-        documented_benefits = list(intro.get("objectives") or [])
-
     lines: list[str] = [
-        "SENTINEL UNIFIED R&D VALIDATION PAPER (15/15 INDICATORS)",
+        "SENTINEL R&D REPORT (SECTION COMPLETION IS NOT RESEARCH VALIDATION)",
         str(report.get("paper_title") or "Untitled R&D Paper"),
         "=" * 76,
         f"Pattern ID: {report.get('pattern_id')} | Generated: {(report.get('_meta') or {}).get('generated_at', '')}",
-        f"Overall Study Assessment: {overall_band} (NSIS = {nsis:.4f})",
+        f"Heuristic Assessment Matrix Band: {overall_band} (NSIS = {nsis:.4f}; not an empirical result)",
+        "Notice: No statistical test, formal proof review, or independent validation is implied by this report.",
         "=" * 76,
         "",
         "1. FRONT MATTER",
         "-" * 60,
         "1.2 Abstract:",
-        *_w(str(report.get("abstract") or fm.get("abstract") or "")),
+        *_w(abstract_pdf),
         "",
         "1.3 Keywords: " + ", ".join(str(k) for k in (report.get("keywords") or fm.get("keywords") or [])),
         "",
-        "2. BENEFITS OF CHALLENGING IN-DEPTH ANALYSIS",
+        "2. RECORDED POTENTIAL BENEFITS (NOT INDEPENDENTLY VERIFIED)",
         "-" * 60,
     ]
     for idx, ben in enumerate(documented_benefits, start=1):
-        lines.extend(_w(f"  {idx}. {ben}"))
+        safe_benefit = _evidence_scoped_prose(
+            str(ben),
+            supporting_nums_pdf,
+            _narrative_gap_fallback("benefits", relevant_nums_pdf),
+        )
+        lines.extend(_w(f"  {idx}. {safe_benefit}"))
+    if not documented_benefits:
+        lines.extend(_w(_narrative_gap_fallback("benefits", relevant_nums_pdf)))
 
     lines.extend([
         "",
-        "3. INTRODUCTION & THEORETICAL FRAMEWORK",
+        "3. INTRODUCTION & RESEARCH QUESTION",
         "-" * 60,
-        "3.1 Problem Statement & Hypothesis Formulation:",
-        *_w("Hypothesis: " + str(report.get("hypothesis_formulation") or "")),
-        *_w(str(intro.get("problem_statement") or "")),
+        "3.1 Recorded Claim (not independently verified):",
+        *_w(hypothesis_pdf),
+        *_w(problem_pdf),
         "",
         "3.2 Background / Literature Review:",
-        *_w(str(intro.get("literature_review") or "")),
+        *_w(literature_pdf),
         "",
-        "3.3 Measurable Objectives:",
     ])
-    for obj in (intro.get("objectives") or []):
-        lines.extend(_w(f"  * {obj}"))
+    lines.extend([
+        "3.3 Proposed Measurable Objectives (work plan, not findings):",
+        *_w(objectives_pdf),
+    ])
 
     lines.extend([
         "",
         "4. METHODOLOGY & SYSTEM DESIGN",
         "-" * 60,
         "4.1 System Architecture:",
-        *_w(" -> ".join(str(n) for n in (meth.get("architecture_nodes") or []))),
-        *_w(str(meth.get("system_architecture") or "")),
+        *_w(architecture_pdf),
         "",
         "4.2 Technical Specifications:",
-        *_w(str(meth.get("technical_specifications") or "")),
+        *_w(specifications_pdf),
         "",
-        "4.3 Implementation Process:",
-        *_w(str(meth.get("implementation_process") or "")),
+        "4.3 Proposed Implementation / Validation Methodology:",
+        *_w(implementation_pdf),
         "",
-        "5. THEORETICAL TESTING, RESULTS & ASSESSMENT MATRIX EVALUATION",
+        "5. RESEARCH STATUS & HEURISTIC ASSESSMENT MATRIX",
         "-" * 60,
-        "5.1 Experimental Setup / Testbed:",
-        *_w(str(test_ev.get("experimental_setup") or "")),
+        "5.1 Experiment or Proof-Verification Status:",
+        *_w(setup_pdf),
         "",
-        f"5.2 Assessment Matrix Results (NSIS = {nsis:.4f} | Overall Study Band = {overall_band}):",
-        *_w(str(test_ev.get("data_analysis_results") or "")),
+        f"5.2 Heuristic Matrix Score (NSIS = {nsis:.4f} | Band = {overall_band}; not empirical evidence):",
+        *_w(results_pdf),
         "",
-        "Dimension Evaluation Rubric (Calibrated against new-assessment-matrix.xlsx):",
+        "Dimension Evaluation Rubric (heuristic scoring only):",
     ])
     for d in DIMENSIONS:
         xl = float((ev.get("x_levels") or {}).get(d, 0.0))
@@ -3063,7 +4341,7 @@ def rd_report_pdf_bytes(report: dict[str, Any]) -> bytes:
     if econ_pdf and econ_pdf.get("metrics"):
         lines.extend([
             "",
-            f"5.2b Empirical Economic Statistics & Quantitative Indicators (Projected Research Yield = +{float(econ_pdf.get('supp_yield_pct') or 65.0):.1f}%):",
+            "5.2b Illustrative Rubric-Based Scenarios (not empirical results):",
         ])
         for m in econ_pdf.get("metrics", []):
             lines.append(f"  * {m.get('metric', '')}: Base={m.get('baseline', '')} -> Target={m.get('target', '')} (Delta: {m.get('delta', '')})")
@@ -3071,52 +4349,108 @@ def rd_report_pdf_bytes(report: dict[str, Any]) -> bytes:
     if pdf_dec:
         lines.extend([
             "",
-            "5.2d OFFICIAL 7-D ASSESSMENT MATRIX HYPOTHESIS DECISION STAMP:",
+            "5.2d HYPOTHESIS TEST STATUS:",
             "-" * 60,
             f"  [ {pdf_dec['stamp_title']} ]",
-            f"  Formal Decision: {pdf_dec['decision_code']} (alpha = {pdf_dec['alpha']} | p = {pdf_dec['p_val_display']} | z = {pdf_dec['z_score']:.2f})",
-            f"  Parametric Effect Size: Cohen's d = {pdf_dec['cohen_d']:.2f} ({pdf_dec['cohen_d_interp']})",
-            f"  VC Dimension: D_VC = {pdf_dec['vc_dim']} < infinity (Strictly Finite & Bounded Falsifiability)",
+            f"  Status: {pdf_dec['decision_code']} (no test statistic, p-value, effect size, or VC dimension computed)",
             f"  Null Hypothesis (H0): {pdf_dec['h0_raw']}",
             f"  Alternative Hypothesis (H1): {pdf_dec['h1_raw']}",
-            f"  Attestation: Conceived, Researched & Engineered by Dr. Pierre C. Wepener",
-            f"  SHA-256 Digest: {pdf_dec['digest']}",
         ])
 
+    discussion = _evidence_scoped_prose(
+        str(test_ev.get("discussion") or ""),
+        relevant_nums_pdf,
+        _discussion_gap_fallback(relevant_nums_pdf),
+    )
     lines.extend([
         "",
-        "5.3 Discussion & Benchmark Comparison:",
-        *_w(str(test_ev.get("discussion") or "")),
+        "5.3 Discussion:",
+        *_w(discussion),
+        *(
+            _w(
+                "Evidence weighed: {strengthen} source(s) strengthen, {qualify} qualify and {challenge} challenge the thesis "
+                "(automated, unverified stances; only cited sources counted).".format(**_pdf_tally)
+            )
+            if sum((_pdf_tally := _discussion_stance_tally(
+                source_evals_pdf, _cited_source_nums(discussion) & bib_citation_nums_pdf
+            )).values())
+            else []
+        ),
         "",
-        "6. IMPLEMENTATION VIABILITY, ECONOMICS & RECOMMENDED SOLUTIONS",
+        "",
+        f"{REPORT_SECTION_ORDER['pestel']}. GLOBAL PESTEL ANALYSIS",
         "-" * 60,
-        "6.1 Deployment Prerequisites:",
-        *_w(str(back.get("deployment_prerequisites") or "")),
+        *_pestel_pdf_lines(str(back.get("pestel_analysis") or report.get("pestel_analysis") or ""), relevant_nums_pdf),
         "",
-        "6.2 Future Scope:",
-        *_w(str(back.get("future_scope") or "")),
-        "",
-        "6.3 Technical Appendices:",
-        "Extended formal proofs, instantiated parameters, evidence chunks, and economic telemetry available via appendices.zip archive.",
-        "",
-        "6.4 Recommended Solutions (Synthesis of Literature Review & Discussion):",
+        f"{REPORT_SECTION_ORDER['recommendations']}. EVIDENCE-BASED RECOMMENDATIONS",
+        "-" * 60,
         *_w(rec_sol_raw),
         "",
-        "7. CONSOLIDATED VISUAL ANALYTICS & ASSESSMENT MATRIX GRAPHS",
+        f"{REPORT_SECTION_ORDER['conclusions']}. CONCLUSIONS & NEXT STEPS",
         "-" * 60,
-        "Figure 7.1: Systemic Sustainability Matrix Assessment (Normalized SDi% Share)",
-        "Figure 7.2: Coupled Bell-Curve Simulator (Net Envelope vs. Interdependence Rules)",
-        "Figure 7.3: Measured Operating Level (xi) vs. Dynamic Optimal Center (mui) Profile",
-        "Formal Statistical Decision: Alternative Hypothesis (H1) confirmed & sealed in Section 5.2d.",
+        "8.1 Conclusion & Thesis Evaluation:",
+        *_w(_evidence_scoped_prose(
+            str(back.get("conclusion") or back.get("deployment_prerequisites") or ""),
+            relevant_nums_pdf,
+            _report_evidence_gap_fallback(
+                "conclusion",
+                relevant_nums_pdf,
+                assessed_supporting_nums_pdf,
+            ),
+        )),
+        "",
+        "8.2 Proposed Future Validation Methodology:",
+        *_w(future_pdf),
+        "",
+        "8.3 Recorded Evidence Appendices:",
+        "Recorded evidence excerpts, when available, are included in appendices.zip. No formal proof or independent validation is provided.",
+        "",
+        "",
+        f"{REPORT_SECTION_ORDER['analytics']}. CONSOLIDATED VISUAL ANALYTICS & ASSESSMENT MATRIX GRAPHS",
+        "-" * 60,
+        "Figure 9.1: Systemic Sustainability Matrix Assessment (Normalized SDi% Share)",
+        "Figure 9.2: Coupled Bell-Curve Simulator (Net Envelope vs. Interdependence Rules)",
+        "Figure 9.3: Rubric Operating-Level Profile (not measured research data)",
+        "Hypothesis-test status: NOT TESTED; no statistical decision or proof is established.",
         "",
     ])
 
+    competitiveness_context = report.get("competitiveness_context")
+    if isinstance(competitiveness_context, dict):
+        lines.extend([
+            "9.4 IMD WORLD COMPETITIVENESS 2026 COUNTRY CONTEXT",
+            "-" * 60,
+        ])
+        if competitiveness_context.get("status") == "matched":
+            lines.extend([
+                f"Economy: {competitiveness_context.get('country')}",
+                f"Overall rank: {competitiveness_context.get('overall_rank')} of 70; score {float(competitiveness_context.get('overall_score') or 0):.2f}/100.",
+                "Four factor scores:",
+            ])
+            lines.extend(
+                f"  {item['name']}: rank {item['rank']} of 70; score {float(item['score']):.2f}/100."
+                for item in competitiveness_context.get("factors") or []
+            )
+            lines.append("Twenty sub-factor ranks (rank 1 is strongest):")
+            lines.extend(
+                f"  {item['name']}: rank {item['rank']} of 70."
+                for item in competitiveness_context.get("subfactors") or []
+            )
+            lines.extend(_w(str(competitiveness_context.get("recommendation_context") or "")))
+            lines.append(str(competitiveness_context.get("source_citation") or ""))
+            lines.append("These comparative results are descriptive context, not causal evidence.")
+        else:
+            lines.append(str(competitiveness_context.get("message") or "No unique country context was available."))
+        lines.append("")
+
     lines.extend([
-        f"REFERENCES — COMPREHENSIVE BIBLIOGRAPHY (APA 7th ed., {len(bib)} sources cited):",
+        f"{REPORT_SECTION_ORDER['references']}. REFERENCES",
+        f"{len(bib)} cited source(s):",
         "-" * 60,
     ])
     for idx, b in enumerate(bib, start=1):
-        lines.extend(_w(f"  {idx}. {b.get('full_reference', '')}"))
+        citation_num = int(b.get("_citation_num") or idx)
+        lines.extend(_w(f"  {citation_num}. {b.get('full_reference', '')}"))
         lines.append("")
 
     lines.extend([

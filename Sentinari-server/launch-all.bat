@@ -72,3 +72,4 @@ echo   Embeddings  : http://127.0.0.1:8102/health
 echo   Sentinari   : http://127.0.0.1:8099/
 call "%ROOT%open_url.bat" "http://127.0.0.1:8099/" "%LOGDIR%\open-url.log"
 pause
+

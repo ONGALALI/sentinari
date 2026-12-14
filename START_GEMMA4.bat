@@ -35,7 +35,7 @@ if not errorlevel 1 (
 powershell -NoProfile -ExecutionPolicy Bypass -Command "if (Get-NetTCPConnection -LocalPort 8101 -State Listen -ErrorAction SilentlyContinue) { exit 0 }; exit 1"
 if errorlevel 1 (
     echo Starting Gemma 4 chat server on port 8101...
-    start "Sentinari Gemma 4 Chat" /min "%SERVER%" -m "%CHAT_MODEL%" --host 127.0.0.1 --port 8101 -ngl 99 -c 4096 -fa on -ctk q8_0 -ctv q8_0 --reasoning off
+    start "Sentinari Gemma 4 Chat" /min "%SERVER%" -m "%CHAT_MODEL%" --host 127.0.0.1 --port 8101 -ngl 99 -c 16384 -fa on -ctk q8_0 -ctv q8_0 --reasoning off
 ) else (
     echo Gemma chat port 8101 is occupied; waiting for its health check.
 )

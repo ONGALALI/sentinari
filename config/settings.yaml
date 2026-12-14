@@ -17,30 +17,18 @@ paths:
   qualia_files: []
 llm:
   provider: openai_compatible
-  openai_compatible:
-    base_url: http://127.0.0.1:8101/v1
-    chat_model: 'D:\sentinari\Gemma\gemma-4-26B-A4B-it-qat-q4_0-gguf\gemma-4-26B_q4_0-it.gguf'
-    embedding_base_url: http://127.0.0.1:8102/v1
-    embedding_model: 'D:\sentinari\Gemma\Qwen3-Embedding-0.6B-Q8_0.gguf'
-    api_key_env: SENTINARI_LOCAL_API_KEY
-  fallback_providers: []
-  base_url: http://127.0.0.1:8101/v1
-  chat_model: 'D:\sentinari\Gemma\gemma-4-26B-A4B-it-qat-q4_0-gguf\gemma-4-26B_q4_0-it.gguf'
-  embedding_model: 'D:\sentinari\Gemma\Qwen3-Embedding-0.6B-Q8_0.gguf'
-  temperature: 0.1
-  num_ctx: 4096
-  chat_timeout_seconds: 180
-  embed_timeout_seconds: 30
-  max_output_tokens: 512
-  num_gpu: 99
-  keep_alive: 30m
-  warmup_on_startup: false
-  warmup_timeout_seconds: 120
-  top_k_context_chunks: 4
-
-# Â§23 cord-cut switch: which backend builds the app-wide LLM client.
+  chat_model: gemma-4-26B_q4_0-it
+  embedding_model: Qwen3-Embedding-0.6B-Q8_0
+  chat_timeout_seconds: 300
+  max_output_tokens: 4096
 runtime_llm:
   client_backend: gateway
+  temperature: 0.15
+  num_ctx: 16384
+  chat_timeout_seconds: 300
+  max_output_tokens: 4096
+  top_k_context_chunks: 12
+
 runtime:
   mode: studio
   allow_shell_tools: true
@@ -79,12 +67,14 @@ security:
     - ollama
     - openai_compatible
     allowed_chat_models:
+    - gemma-4-26B_q4_0-it
     - qwen3-14b-onnx
     - gemma4:12B
     - gemma4:26B
     - gemma-4-26b-a4b-it-maas
     - gemini-2.5-flash
     - gemini-1.5-flash
+
 playground:
   benchmark_baseline:
     behavior_variant: 4.8
@@ -168,9 +158,9 @@ ingestion:
   # to come online". 45s keeps a responsive load; the re-embed migration
   # fills missed vectors later (embeddings are a search aid, not the data).
   embed_budget_seconds: 45
-  # Â§31 (owner, lean-Sentinel): the Qwen-era coding-corpus sync swept
-  # Sentinel's own source (app/scripts/templates/config) into the knowledge
-  # library on every startup. Sentinel's code is engineering, not knowledge.
+  # Â§31 (owner, lean-Sentinari): the Qwen-era coding-corpus sync swept
+  # Sentinrai's own source (app/scripts/templates/config) into the knowledge
+  # library on every startup.  Sentinari's code is engineering, not knowledge.
   auto_sync_coding_corpus: false
 
 # Â§42 VICTUS (Challenger persona) â€” SKELETON, PERMANENTLY DORMANT.

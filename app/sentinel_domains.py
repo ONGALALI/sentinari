@@ -933,15 +933,17 @@ def _select_repo_files(tree: list[dict[str, Any]], *, max_files: int, max_total_
     total_bytes = 0
     max_total_bytes = max_total_mb * 1024.0 * 1024.0
     for node in tree:
-        if node.get("type") != "blob":
+        # REST tree entries include type=blob; zipball fallback entries are
+        # synthesized file records and do not.  Accept both forms.
+        if node.get("type") and node.get("type") != "blob":
             continue
         path = str(node.get("path") or "")
         if not path or any(part in _REPO_IGNORED_PARTS for part in path.split("/")):
             continue
         if Path(path).suffix.lower() not in _REPO_FILE_SUFFIXES:
             continue
-        size = int(node.get("size") or 0)
-        if size <= 0 or size > 80 * 1024 * 1024:
+        size = int(node.get("size") or 1)
+        if size > 80 * 1024 * 1024:
             continue
         total_bytes += size
         files.append({"path": path, "size": size, "download_url": str(node.get("url") or "")})
